@@ -336,7 +336,7 @@ static const struct state_definition client_statbl[] = {
 // Pool de struct socks5
 ////////////////////////////////////////////////////////////////////////////////
 
-static const unsigned  max_pool  = 50;
+static const unsigned  max_pool  = 500;
 static unsigned        pool_size = 0;
 static struct socks5  *pool      = NULL;
 
