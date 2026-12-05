@@ -20,8 +20,17 @@
  * `struct pop3_sniffer` está completa acá para poder embeberla en `struct socks5` sin
  * alocar. Es chica a propósito (hay una por conexión).
  *
- * ESTADO: stub. El header es el contrato definitivo; la lógica real se implementa en la
- * Entrega 2 sin cambiar la API. Mientras tanto pop3_sniffer_feed no hace nada.
+ * ESTADO: implementado (decisión D12, ver docs/decisiones-parte-c.md). La API no cambió
+ * respecto del stub de la Entrega 1, salvo un campo nuevo (`pop3_pass`) necesario para
+ * retener la contraseña capturada hasta que el `+OK` la confirma.
+ *
+ * DISEÑO (D12). `pop3_sniffer_feed` solo mira los bytes del sentido que espera en cada
+ * momento (C2S mientras busca USER/PASS, S2C mientras espera la confirmación) e ignora el
+ * otro sentido: alcanza para el flujo típico de POP3 (USER, PASS, +OK, uno a la vez) y es
+ * una simplificación documentada como limitación para el informe (no soporta "pipelining").
+ * Solo se loguea el intento si el servidor contesta `+OK` a la PASS: un `-ERR` descarta la
+ * contraseña capturada sin registrarla, y el sniffer vuelve a esperar un USER (para
+ * sesiones con reintentos). Una línea más larga que `line` se descarta sin interpretarla.
  */
 
 #include <stdbool.h>
@@ -42,7 +51,8 @@ struct pop3_sniffer {
     uint16_t dest_port;
     char     proxy_user[64];       // usuario del proxy (para el log), truncado
     char     dest[64];             // destino (para el log), truncado
-    char     pop3_user[64];        // USER capturado, a la espera del +OK
+    char     pop3_user[64];        // USER capturado, a la espera del PASS y del +OK
+    char     pop3_pass[64];        // PASS capturado, a la espera del +OK que lo confirme
     char     line[96];             // línea en construcción (tope fijo: no crece con la entrada)
     size_t   line_len;
 };

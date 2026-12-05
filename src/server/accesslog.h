@@ -10,11 +10,13 @@
  *   2026-11-26T22:42:35Z event=request user=bob client=[::1]:5000 atyp=ipv6 dest=[2001:db8::1]:22 ip=2001:db8::1 rep=0x05
  *   2026-11-26T22:42:40Z event=request user=bob client=[::1]:5001 atyp=fqdn dest=no-existe.example:80 ip=- rep=0x04
  *   2026-11-26T22:42:45Z event=auth_fail user=admin client=203.0.113.5:40022
+ *   2026-12-05T22:50:12Z event=pop3_capture user=alice dest=mail.example.com:110 pop3_user=bob pop3_pass=1234
  *
  *   - Fecha ISO-8601 en UTC.
  *   - Formato `clave=valor`, un evento por línea. `event=` dice de qué tipo es: `request`
  *     (un CONNECT con su resultado) o `auth_fail` (credenciales RFC 1929 rechazadas,
- *     decisión D3). Un `grep user=bob` muestra todo lo que hizo o intentó ese usuario.
+ *     decisión D3), o `pop3_capture` (credenciales POP3 capturadas por el sniffer, requerimiento
+ *     9, decisión D12). Un `grep user=bob` muestra todo lo que hizo o intentó ese usuario.
  *     En `client=` y `dest=` las IPv6 van entre
  *     corchetes porque llevan puerto; `ip=` no lleva puerto y va sin corchetes.
  *   - dest= es lo que pidió el cliente; ip= es la IP a la que realmente se conectó el
@@ -104,5 +106,25 @@ void accesslog_close(void);
 void accesslog_write(const char *user, const struct sockaddr *client,
                      const struct request *req, const struct sockaddr *dest_ip,
                      enum socks_reply rep);
+
+/**
+ * Registra una credencial POP3 capturada por el sniffer (requerimiento 9, decisión D12).
+ * Lo llama `pop3_sniffer.c` (Parte C) cuando el `+OK` del servidor confirma un login.
+ *
+ * @param proxy_user  usuario del proxy dueño de la conexión, o NULL / "" si no hubo auth.
+ * @param dest        destino POP3 (FQDN o IP, tal como lo pidió el cliente SOCKS).
+ * @param dest_port   puerto de destino (host byte order; siempre 110 hoy, se deja explícito
+ *                    por si el servidor llega a disectar otro puerto en el futuro).
+ * @param pop3_user   usuario POP3 capturado (comando USER).
+ * @param pop3_pass   contraseña POP3 capturada (comando PASS). A diferencia de
+ *                    accesslog_auth_fail (que nunca recibe la contraseña RFC 1929), este
+ *                    log existe justamente para capturar esta credencial: es la finalidad
+ *                    del requerimiento 9.
+ *
+ * Todos los campos se truncan a 255 bytes y los caracteres de control se reemplazan por
+ * '_'. Es no-op si el access log no fue inicializado con accesslog_init.
+ */
+void accesslog_pop3_capture(const char *proxy_user, const char *dest, uint16_t dest_port,
+                            const char *pop3_user, const char *pop3_pass);
 
 #endif

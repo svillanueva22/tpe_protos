@@ -90,7 +90,16 @@ El servidor mantiene tres estados globales con API explícita y un registro de a
 
   La contraseña **nunca** se registra. El usuario de un intento fallido se trunca a 255 bytes y los
   caracteres de control se reemplazan por `_`.
-- **Sniffer de credenciales POP3** (`src/socks5/pop3_sniffer.c`, **2ª entrega**): _PENDIENTE._
+- **Sniffer de credenciales POP3** (`src/socks5/pop3_sniffer.c`, requerimiento 9, decisión D12):
+  mira el tráfico hacia el puerto 110 (si `-N` o `CONFIG SET sniffer off` no lo deshabilitaron) y
+  reconoce, de forma incremental, un `USER`/`PASS` confirmado por un `+OK` del servidor POP3, sin
+  alterar los bytes que pasan por `COPY`. Es una máquina de 3 estados
+  (`POP3_WAIT_USER → POP3_WAIT_PASS → POP3_WAIT_CONFIRM`) que mira un solo sentido del tráfico por
+  vez; un `-ERR` descarta la contraseña capturada sin registrarla, y el sniffer vuelve a esperar
+  un `USER` para capturar un reintento. La credencial confirmada se registra en el mismo access
+  log (`event=pop3_capture user=<usuario del proxy> dest=<host>:<puerto> pop3_user=<u>
+  pop3_pass=<p>`). _Falta cablearlo en `COPY` (Parte B): dos llamadas a `pop3_sniffer_feed` y una
+  a `pop3_sniffer_init` al entrar a ese estado, sin cambiar la API del sniffer._
 
 ---
 
@@ -184,7 +193,12 @@ del throughput.)
     error en vez de frenarlo (decisión D9).
 12. **Una IP no identifica un sitio.** Con CDNs o hosting compartido muchos sitios comparten IP;
     por eso el log guarda también el nombre pedido y la hora (decisión D2).
-13. **Sniffer POP3:** _PENDIENTE (2ª entrega)._
+13. **Sniffer POP3 sin cablear todavía.** La lógica (`pop3_sniffer.c`) está implementada y
+    probada en aislamiento (decisión D12), pero nadie la llama aún desde `COPY`: falta que la
+    Parte B agregue las dos llamadas a `pop3_sniffer_feed`.
+14. **El sniffer no soporta *pipelining*** (varios comandos POP3 sin esperar cada respuesta) ni
+    dos intentos de login superpuestos en la misma conexión: asume un comando esperando una
+    respuesta por vez, que es como hablan los clientes reales (decisión D12).
 
 ### Parte D
 
@@ -279,7 +293,13 @@ curl -v --socks5-hostname usuario:mala@127.0.0.1:1080 http://example.com/     # 
 
 Después, `cat access.log` muestra una línea por cada intento.
 
-**Sniffer POP3:** _PENDIENTE (2ª entrega)._
+**Sniffer POP3:** `test/pop3_sniffer_test.c` prueba el parser aislado, alimentado byte a byte en
+los dos sentidos: captura confirmada por `+OK`, `-ERR` que no loguea nada, reintento después de
+un login rechazado, comandos ignorados antes del primer `USER`, un segundo `USER` sin `PASS` que
+reemplaza al primero, un nombre más largo que el buffer interno (se descarta sin romper el
+intento siguiente) y que `pop3_sniffer_feed` no hace nada si no se inicializó. `test/accesslog_test.c`
+prueba el formato de la línea `event=pop3_capture`. _Falta la prueba de punta a punta contra un
+servidor POP3 real: depende de que la Parte B cablee el sniffer en `COPY`._
 
 ### Parte D
 

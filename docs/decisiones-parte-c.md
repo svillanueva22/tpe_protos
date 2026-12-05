@@ -19,6 +19,7 @@ una nota al final de esa entrada en vez de borrarla.
 | D9 | `USERS` en management: tabla llena y `LIST` | `ERR USERS_FULL` nuevo; buffer de salida para el peor `LIST`, armado directo | `INTERNAL_ERROR` para tabla llena; listado por partes |
 | D10 | Timeouts de `connect` e inactividad | Barrido de 1 vez por segundo sobre una lista de conexiones activas; `buffer_size` se saca de la config | Dejar las claves sin efecto; buffers configurables |
 | D11 | Ruta del access log | `-A <archivo>`, default `access.log`; si no abre, el servidor no arranca | Variable de entorno; ruta fija; caer a stdout |
+| D12 | Sniffer POP3 | Máquina de 3 estados, un sentido por vez, solo loguea con `+OK`, reusa el access log | Devolver la credencial al que llama; archivo aparte |
 | — | Línea de cierre con bytes y duración | No se hace (no la pide el req. 8) | — |
 
 ---
@@ -432,6 +433,69 @@ apertura (oculta el problema).
 **Letra chica.** `-A` cambia la ruta solo al arrancar; reabrir el archivo en runtime
 (rotación de logs) queda como mejora posible. La letra `-A` es nueva: agregada a la tabla de
 opciones de `AGENTS.md` §7 si el equipo lo aprueba.
+
+---
+
+## D12 — Sniffer de credenciales POP3 (requerimiento 9)
+
+**Fecha:** 2026-12-05 · **Estado:** decidida
+
+**Contexto.** `pop3_sniffer.{h,c}` era un stub con la API definitiva: `pop3_sniffer_feed` no
+hacía nada. El requerimiento 9 pide un disector tipo ettercap para POP3 que, de forma
+incremental y sin alterar el flujo, capture `USER`/`PASS` confirmados por un `+OK` del
+servidor, respetando `-N` y el toggle en runtime.
+
+**Problema.** El header solo tenía un campo `line` para ir armando la línea que se está
+leyendo: alcanza para reconocer `USER <nombre>`, pero no para retener la contraseña
+mientras se espera la confirmación del servidor, porque para entonces `line` ya se está
+reusando para la línea de respuesta (`+OK`/`-ERR`).
+
+**Decisión.**
+1. **Máquina de 3 estados** (`POP3_WAIT_USER` → `POP3_WAIT_PASS` → `POP3_WAIT_CONFIRM` →
+   vuelve a `POP3_WAIT_USER`), guardada en el `int state` que ya tenía el header.
+2. **Un campo nuevo, `pop3_pass[64]`**, para retener la contraseña capturada hasta que el
+   `+OK` la confirma. Es el único cambio a la API del stub (el resto, `feed`/`init`/
+   `applies`, queda igual); se documenta en el header porque decía "sin cambiar la API".
+3. **Un solo sentido por vez**: `feed` ignora los bytes del sentido que no espera en cada
+   estado (cliente→servidor mientras busca `USER`/`PASS`; servidor→cliente mientras espera
+   la confirmación). Alcanza para el flujo típico de POP3 (un comando, una respuesta, de a
+   uno) y es más simple que llevar dos líneas en construcción en paralelo.
+4. **Solo se loguea con `+OK`**: un `-ERR` descarta la contraseña capturada sin registrarla
+   y el sniffer vuelve a esperar un `USER`, para capturar un reintento con la contraseña
+   correcta.
+5. **Línea más larga que el buffer fijo de 96 bytes**: se descarta sin interpretarla (no
+   se cae ni se la confunde con un comando válido), usando `(size_t) -1` como centinela en
+   vez de agregar otro campo a la struct.
+6. **El log reusa el access log** (no un archivo aparte): una línea nueva
+   `event=pop3_capture user=<proxy> dest=<host>:<puerto> pop3_user=<u> pop3_pass=<p>`, con
+   una función nueva `accesslog_pop3_capture` en `accesslog.c` (mismo criterio que D1/D3:
+   sanitizar, truncar a 255 bytes, no-op sin `accesslog_init`). A diferencia de
+   `accesslog_auth_fail`, que nunca recibe la contraseña RFC 1929, acá la contraseña
+   capturada **es** el objetivo del requerimiento 9, así que se loguea tal cual.
+
+**Alternativas descartadas.** Devolver la credencial capturada al que llama en vez de
+loguearla directo (más genérico, pero quien llama es `copy.c`/Parte B, que no tiene por qué
+conocer el formato del access log); un archivo separado para las credenciales (ver D1/D3:
+no se ganaba nada separándolo).
+
+**Limitaciones (van al informe).**
+1. **No soporta pipelining** (varios comandos sin esperar cada respuesta): se simplificó a
+   un comando esperando una respuesta por vez, que es como hablan los clientes POP3 reales.
+2. **Solo un intento "en vuelo" por conexión**: si el cliente manda `USER`/`PASS` de dos
+   logins intercalados (no debería pasar en POP3) se mezclarían.
+3. **Case-insensitive solo en el nombre del comando** (`USER`/`PASS`/`+OK`/`-ERR`, como
+   permite RFC 1939); un único espacio entre el comando y el argumento (lo que mandan todos
+   los clientes reales).
+4. Queda pendiente **cablearlo en `COPY`** (dos llamadas a `pop3_sniffer_feed`, una por
+   sentido, más `pop3_sniffer_applies`/`init` al entrar a `COPY`): es código de la Parte B
+   (`src/socks5/copy.c`, `socks5nio.h`), no se tocó en esta decisión.
+
+**Pruebas.** `test/pop3_sniffer_test.c` (10 casos): captura confirmada por `+OK` alimentada
+byte a byte en los dos sentidos, `-ERR` no loguea, reintento después de un `-ERR`, comandos
+ignorados antes del primer `USER`, un segundo `USER` sin `PASS` reemplaza al primero, un
+nombre más largo que el buffer se descarta sin romper el siguiente intento, y
+`pop3_sniffer_feed` no hace nada si no se pasó por `pop3_sniffer_init`. `test/accesslog_test.c`
+suma 3 casos para `accesslog_pop3_capture` (formato, default/saneado, no-op sin init).
 
 ---
 
