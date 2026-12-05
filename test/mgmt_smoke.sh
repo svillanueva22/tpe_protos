@@ -11,6 +11,7 @@ MGMT_CLIENT=${MGMT_CLIENT:-./mgmt-client}
 LOG=$(mktemp)
 fails=0
 
+rm -f access.log
 "$SOCKS5D" -p "$SOCKS_PORT" -P "$MGMT_PORT" -u alice:secret -u '.dot:x' >"$LOG" 2>&1 &
 PID=$!
 trap 'kill -INT $PID 2>/dev/null; wait $PID 2>/dev/null; rm -f "$LOG" access.log' EXIT
@@ -45,9 +46,20 @@ exec 3<>"/dev/tcp/127.0.0.1/$MGMT_PORT"
 printf 'AUTH admin admin\nUSERS ADD carol cpw\n' >&3; sleep 0.3
 curl -s -o /dev/null --max-time 5 --socks5-hostname "carol:cpw@127.0.0.1:$SOCKS_PORT" http://localhost:9/
 curl -s -o /dev/null --max-time 5 --socks5-hostname "carol:mala@127.0.0.1:$SOCKS_PORT" http://localhost:9/
+# REP 0x05 (connection refused) tiene que llegar al access log, tanto con un FQDN como con una
+# IP literal. Regresion: connecting.c perdia el errno del connect asincrono y respondia 0x04.
+curl -s -o /dev/null --max-time 5 --socks5 "carol:cpw@127.0.0.1:$SOCKS_PORT" http://127.0.0.1:9/
+sleep 0.3
+alog=$(cat access.log 2>/dev/null)
+check_re() {  # descripcion, salida, regex (grep -E)
+    if printf '%s\n' "$2" | grep -Eq -- "$3"; then echo "ok    $1"
+    else echo "FALLA $1 (falta /$3/)"; fails=$((fails + 1)); fi
+}
+check_re "FQDN a un puerto cerrado: rep=0x05"       "$alog" 'dest=localhost:9 .* rep=0x05$'
+check_re "IP literal a un puerto cerrado: rep=0x05" "$alog" 'dest=127\.0\.0\.1:9 .* rep=0x05$'
 printf 'METRICS\nQUIT\n' >&3
 out=$(timeout 2 cat <&3); exec 3<&-
-check "auth_ok cuenta el login valido"   "$out" "auth_ok=1"
+check "auth_ok cuenta los logins validos"  "$out" "auth_ok=2"
 check "fallos_auth cuenta el invalido"   "$out" "fallos_auth=1"
 
 # tabla llena: 64 usuarios como maximo

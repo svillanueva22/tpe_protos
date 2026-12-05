@@ -85,6 +85,12 @@ struct socks5 {
     /** se libera al destruir la conexión */
     struct addrinfo              *origin_resolution;
     struct addrinfo              *origin_resolution_current;
+    /**
+     * errno del último connect() asíncrono que falló (0 = ninguno). connecting_try_next lo usa
+     * para elegir el REP si ya no quedan direcciones que probar (FIX: antes se perdía y
+     * siempre salía EHOSTUNREACH, o sea REP 0x04 en vez de 0x05 / 0x06).
+     */
+    int                           origin_err;
 
     /** "" hasta que el cliente se autentica */
     char                          username[AUTH_MAX_LEN + 1];

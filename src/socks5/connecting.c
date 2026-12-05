@@ -56,7 +56,9 @@ connecting_start(struct selector_key *key) {
 unsigned
 connecting_try_next(struct selector_key *key) {
     struct socks5 *s       = ATTACHMENT(key);
-    int            last_err = EHOSTUNREACH;
+    // FIX: arranca con el error del connect asíncrono que acaba de fallar (si lo hubo), en vez
+    // de EHOSTUNREACH fijo: si no quedan más direcciones ese es el REP que se responde.
+    int            last_err = s->origin_err != 0 ? s->origin_err : EHOSTUNREACH;
 
     selector_set_interest(key->s, s->client_fd, OP_NOOP);
 
@@ -121,6 +123,7 @@ connecting_write_ready(struct selector_key *key) {
         s->origin_fd   = -1;
         s->references--;
     }
+    s->origin_err = err;
     s->origin_resolution_current = s->origin_resolution_current->ai_next;
     return connecting_try_next(key);
 }
