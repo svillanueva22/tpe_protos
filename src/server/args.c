@@ -95,10 +95,9 @@ is_loopback(const char* addr)
 static void
 version(void)
 {
-    // TODO: número de grupo y licencia
-    fprintf(stderr, "socks5v version 0.0\n"
-            "ITBA Protocolos de Comunicación 2026/2 -- Grupo X\n"
-            "AQUI VA LA LICENCIA\n");
+    fprintf(stderr, "socks5d version 1.0\n"
+            "ITBA Protocolos de Comunicación 2026/2 -- Grupo 14\n"
+            "Licencia MIT (ver LICENSE)\n");
 }
 
 static void

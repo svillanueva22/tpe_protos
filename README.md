@@ -162,10 +162,18 @@ en `docs/decisiones-parte-c.md`), así que el selector nunca se bloquea por el d
   Un `connect()` que vence responde `REP 0x06`.
 - `SIGPIPE` se ignora en `main`; `MSG_NOSIGNAL` queda en `0` donde no existe (macOS).
 
+## Autores y licencia
+
+**Grupo 14** — Protocolos de Comunicación 2026/2, ITBA:
+Salvador Fernando Villanueva, Manuel Blacker, Beltran Lanusse y Santiago Fernandez Pacheco.
+
+Licencia MIT (ver `LICENSE`).
+
 ## Créditos
 
 Base de código de la cátedra (`src/lib/` y partes de `src/server/`, `src/socks5/`) de
-Juan F. Codagnone — Protocolos de Comunicación, ITBA.
+Juan F. Codagnone — Protocolos de Comunicación, ITBA. Ese código no queda cubierto por la
+licencia MIT del grupo.
 
 [RFC 1928]: https://www.rfc-editor.org/rfc/rfc1928
 [RFC 1929]: https://www.rfc-editor.org/rfc/rfc1929
