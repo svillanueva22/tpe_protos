@@ -164,10 +164,9 @@ auth_read(struct selector_key *key) {
         return SOCKS_ERROR;
     }
 
-    // el parser deja username/password terminados en '\0': los largos salen de ahí
-    // (decisión sobre users_check con largos explícitos: pendiente, ver docs/decisiones-parte-c.md)
-    const size_t ulen = strlen(d->parser.username);
-    if(users_check(d->parser.username, ulen, d->parser.password, strlen(d->parser.password))) {
+    // largos reales del parser, no strlen: un 0x00 embebido no puede truncar el campo (D5)
+    const size_t ulen = d->parser.ulen;
+    if(users_check(d->parser.username, ulen, d->parser.password, d->parser.plen)) {
         d->status = AUTH_STATUS_OK;
         memcpy(s->username, d->parser.username, sizeof(s->username));
         metrics_auth_ok();

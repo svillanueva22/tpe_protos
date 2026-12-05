@@ -12,6 +12,7 @@ una nota al final de esa entrada en vez de borrarla.
 | D2 | Qué IP registra | `ip=` con la IP a la que realmente se conectó, además de `dest=` | Solo el destino pedido |
 | D3 | Intentos de auth fallidos | Línea `event=auth_fail` en el mismo access log | Solo el contador; archivo aparte |
 | D4 | Firma de `accesslog_write` | Recibe `const struct request *` (Parte A) y la IP destino | Primitivos (atyp, destino como texto, puerto) |
+| D5 | Largos de usuario/contraseña en la auth | El parser de auth guarda `ulen`/`plen` y `users_check` los recibe | `strlen` en `socks5nio.c`; rechazar `0x00` en el parser |
 | — | Línea de cierre con bytes y duración | No se hace (no la pide el req. 8) | — |
 
 ---
@@ -168,6 +169,35 @@ void accesslog_write(const char *user, const struct sockaddr *client,
 
 ---
 
+## D5 — La auth usa los largos reales (ULEN/PLEN), no `strlen`
+
+**Fecha:** 2026-12-05 · **Estado:** decidida
+
+**Contexto.** RFC 1929 manda `ULEN` + bytes y permite un `0x00` dentro del campo. El parser de
+auth de la Parte A guardaba usuario y contraseña con `'\0'` final pero sin los largos, y
+`socks5nio.c` los recuperaba con `strlen`. Con eso `alice\0xyz` se veía como `alice` y
+`pass\0lo-que-sea` como `pass`: varias contraseñas válidas para el mismo usuario, y el access
+log mostraba un usuario distinto del que llegó. No es un bypass (hay que acertar el prefijo
+real), pero es una ambigüedad innecesaria.
+
+**Opciones.** (A) dejar `strlen`; (B) el parser guarda `ulen`/`plen`; (C) rechazar `0x00` en el
+parser; (D) volver a `users_check(user, pass)` con strings.
+
+**Decisión: B.** `struct auth_parser` suma `uint8_t ulen, plen` (se setean al cerrar cada
+campo; 255 entra en un `uint8_t`) y `socks5nio.c` llama
+`users_check(username, ulen, password, plen)`. Es el cambio más chico que lo arregla y no cambia
+qué acepta el servidor: C rechazaría tráfico válido según el RFC.
+
+- `users_check` compara con longitud explícita, así que un `0x00` embebido nunca coincide con un
+  prefijo. Tests: `test_check_with_embedded_nul` (users) y `test_lengths_with_embedded_nul`
+  (auth).
+- Un usuario autenticado siempre coincide exacto con uno de la tabla (que no tiene `0x00`), por
+  lo que `s->username` y el access log quedan consistentes.
+- `accesslog_auth_fail` recibe `ulen` real: los bytes `0x00` del intento fallido se loguean como `_`.
+- Toca archivos de la Parte A (`auth.h`, `auth.c`, `socks5nio.c`): hay que avisarle.
+
+---
+
 ## Pendientes de decidir (Parte C)
 
 Se van charlando de a una; al decidir cada una se pasa a una entrada propia arriba.
@@ -175,10 +205,6 @@ Se van charlando de a una; al decidir cada una se pasa a una entrada propia arri
 - **Línea de cierre con bytes y duración**: descartada por ahora (no la pide el
   requerimiento 8 y obliga a la Parte B a llevar contadores por conexión). Si se quiere
   consumo por usuario, es más limpio como métrica por usuario.
-- **`users_check` con largos explícitos**: hoy `(user, ulen, pass, plen)`, pero el parser de
-  auth de A deja los campos terminados en `'\0'` y no guarda los largos, así que `socks5nio.c`
-  pasa `strlen`. Un USERNAME con un `'\0'` embebido queda truncado en ese `strlen`. Decidir si
-  el parser guarda ULEN/PLEN o si se vuelve a la firma con strings.
 - **Consulta del access log desde management** (Parte D): solo informar la ruta del archivo
   o guardar las últimas N líneas en memoria y devolverlas por el protocolo.
 - **Zona horaria del access log**: hoy UTC (`...Z`). Alternativa: hora local con offset.

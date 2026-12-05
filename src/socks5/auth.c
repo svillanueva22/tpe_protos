@@ -30,6 +30,11 @@ auth_parser_feed(struct auth_parser *p, const uint8_t b) {
             field[p->i++] = (char) b;
             if(--p->remaining == 0) {
                 field[p->i] = '\0';
+                if(p->state == auth_uname) {
+                    p->ulen = p->i;
+                } else {
+                    p->plen = p->i;
+                }
                 p->state = p->state == auth_uname ? auth_plen : auth_done;
             }
             break;
