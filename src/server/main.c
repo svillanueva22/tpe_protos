@@ -143,7 +143,7 @@ main(const int argc, char **argv) {
     const struct selector_init conf = {
         .signal = SIGALRM,
         .select_timeout = {
-            .tv_sec  = 10,
+            .tv_sec  = 1,  // despierta al menos 1 vez por segundo para el barrido de timeouts (D10)
             .tv_nsec = 0,
         },
     };
@@ -192,6 +192,8 @@ main(const int argc, char **argv) {
         }
         // una vez por vuelta del selector (D1): a lo sumo un write() por vuelta
         accesslog_flush();
+        // timeouts de connect e inactividad (D10); hace trabajo a lo sumo una vez por segundo
+        socksv5_check_timeouts(selector);
     }
     LOG(INFO, "cerrando");
 

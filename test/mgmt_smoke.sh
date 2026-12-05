@@ -31,13 +31,13 @@ check() {  # descripcion, salida, patron (grep -F -x -e)
 out=$(session 'USERS LIST\nQUIT\n')
 check "sin AUTH no se puede operar" "$out" "ERR NOT_AUTHENTICATED"
 
-out=$(session 'AUTH admin nope\nAUTH admin admin\nUSERS LIST\nUSERS ADD bob pw\nUSERS ADD bob pw\nUSERS PASSWD ghost x\nUSERS DEL bob\nCONFIG SET buffer_size 8192\nCONFIG GET buffer_size\nCONFIG SET buffer_size 3\nCONFIG GET nada\nQUIT\n')
+out=$(session 'AUTH admin nope\nAUTH admin admin\nUSERS LIST\nUSERS ADD bob pw\nUSERS ADD bob pw\nUSERS PASSWD ghost x\nUSERS DEL bob\nCONFIG SET idle_timeout 120\nCONFIG GET idle_timeout\nCONFIG SET connect_timeout 0\nCONFIG GET nada\nQUIT\n')
 check "AUTH incorrecto"                 "$out" "ERR BAD_AUTH credenciales invalidas"
 check "USERS LIST muestra a alice"      "$out" "alice"
 check "USERS LIST escapa el punto"      "$out" "..dot"
 check "alta duplicada"                  "$out" "ERR USER_EXISTS el usuario ya existe"
 check "passwd de inexistente"           "$out" "ERR NOT_FOUND usuario inexistente"
-check "CONFIG SET + GET"                "$out" "OK 8192"
+check "CONFIG SET + GET"                "$out" "OK 120"
 check "valor fuera de rango"            "$out" "ERR INVALID_ARGS valor invalido para esa clave"
 check "clave inexistente"               "$out" "ERR NOT_FOUND clave de configuracion inexistente"
 

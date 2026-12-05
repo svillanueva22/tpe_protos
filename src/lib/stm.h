@@ -84,4 +84,11 @@ stm_handler_block(struct state_machine *stm, struct selector_key *key);
 void
 stm_handler_close(struct state_machine *stm, struct selector_key *key);
 
+/**
+ * EXT: pasa a `next` sin que haya un evento del selector, corriendo on_departure del estado
+ * actual y on_arrival del nuevo. La usa el barrido de timeouts (D10).
+ */
+void
+stm_force_state(struct state_machine *stm, unsigned next, struct selector_key *key);
+
 #endif

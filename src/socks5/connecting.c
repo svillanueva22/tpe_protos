@@ -11,8 +11,6 @@
 #include "connecting.h"
 #include "socks5nio.h"
 
-#define CONNECT_TIMEOUT_SEC 30  /* TODO: reemplazar por config_get()->connect_timeout_s */
-
 static enum socks_reply
 errno_to_reply(const int e) {
     switch(e) {
@@ -98,10 +96,32 @@ connecting_try_next(struct selector_key *key) {
             s->origin_resolution_current = s->origin_resolution_current->ai_next;
             continue;
         }
+        s->connect_started = socks5_now();  // el timeout (D10) corre por cada dirección que se prueba
         return REQUEST_CONNECTING;
     }
 
     return socksv5_request_reply(key, errno_to_reply(last_err));
+}
+
+// El connect() al origen actual falló con `err` (error asíncrono o timeout): se cierra ese
+// socket y se sigue con la siguiente dirección. `key->fd` puede no ser el origen (en el
+// timeout es el cliente), por eso se usa s->origin_fd.
+static unsigned
+connecting_failed(struct selector_key *key, struct socks5 *s, const int err) {
+    const int fd = s->origin_fd;
+    if(fd != -1 && SELECTOR_SUCCESS != selector_unregister_fd(key->s, fd)) {
+        close(fd);
+        s->origin_fd = -1;
+        s->references--;
+    }
+    s->origin_err = err;
+    s->origin_resolution_current = s->origin_resolution_current->ai_next;
+    return connecting_try_next(key);
+}
+
+unsigned
+connecting_timeout(struct selector_key *key) {
+    return connecting_failed(key, ATTACHMENT(key), ETIMEDOUT);
 }
 
 unsigned
@@ -118,12 +138,5 @@ connecting_write_ready(struct selector_key *key) {
         return socksv5_request_reply(key, SOCKS_REPLY_SUCCEEDED);
     }
 
-    if(SELECTOR_SUCCESS != selector_unregister_fd(key->s, key->fd)) {
-        close(key->fd);
-        s->origin_fd   = -1;
-        s->references--;
-    }
-    s->origin_err = err;
-    s->origin_resolution_current = s->origin_resolution_current->ai_next;
-    return connecting_try_next(key);
+    return connecting_failed(key, s, err);
 }

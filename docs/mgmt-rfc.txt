@@ -111,13 +111,34 @@ Version 1.0
        existe.
 
    CONFIG GET <clave>
-       Devuelve el valor actual de una clave de configuracion (buffer size,
-       timeouts, sniffer on/off, nivel de log). ERR NOT_FOUND si la clave
-       no existe.
+       Devuelve el valor actual de una clave de configuracion ("OK <valor>").
+       ERR NOT_FOUND si la clave no existe.
 
    CONFIG SET <clave> <valor>
-       Cambia una clave de configuracion en caliente. ERR INVALID_ARGS si
-       el valor no es valido para esa clave.
+       Cambia una clave de configuracion en caliente. ERR NOT_FOUND si la
+       clave no existe; ERR INVALID_ARGS si el valor no es valido para esa
+       clave (en ese caso no cambia nada).
+
+       Claves (en minusculas):
+
+           connect_timeout   segundos, 1 a 300 (por defecto 10). Tiempo
+                             maximo para que se complete el connect() al
+                             origen. Si vence, se prueba la siguiente
+                             direccion y, si no quedan, el proxy responde
+                             REP 0x06. Se aplica de inmediato, tambien a
+                             los connect() que ya estan en curso.
+           idle_timeout      segundos, 0 a 86400 (por defecto 300; 0 = sin
+                             limite). Se cierra una conexion SOCKS que lleva
+                             ese tiempo sin trafico. Se aplica de inmediato
+                             a todas las conexiones. No cuenta mientras se
+                             resuelve el nombre ni durante un connect().
+           sniffer           on | off. Activa o desactiva el sniffer de
+                             credenciales POP3 (Entrega 2).
+           log_level         DEBUG | INFO | ERROR | FATAL. Nivel minimo del
+                             log de depuracion del servidor.
+
+       Los enteros son solo digitos decimales (sin signo, espacios ni
+       texto adicional); on/off y los niveles no distinguen mayusculas.
 
    QUIT
        Cierra la conexion de management de forma prolija. Responde 'OK' y

@@ -10,7 +10,6 @@ static struct config cfg;
 
 void
 config_init(const bool sniffer_enabled) {
-    cfg.buffer_size       = CONFIG_DEFAULT_BUFFER_SIZE;
     cfg.connect_timeout_s = CONFIG_DEFAULT_CONNECT_TIMEOUT_S;
     cfg.idle_timeout_s    = CONFIG_DEFAULT_IDLE_TIMEOUT_S;
     cfg.sniffer_enabled   = sniffer_enabled;
@@ -20,15 +19,6 @@ config_init(const bool sniffer_enabled) {
 const struct config *
 config_get(void) {
     return &cfg;
-}
-
-bool
-config_set_buffer_size(const size_t bytes) {
-    if (bytes < CONFIG_BUFFER_SIZE_MIN || bytes > CONFIG_BUFFER_SIZE_MAX) {
-        return false;
-    }
-    cfg.buffer_size = bytes;
-    return true;
 }
 
 bool
@@ -95,9 +85,7 @@ config_get_str(const char *key, char *out, const size_t outlen) {
         return CONFIG_STR_INVALID;
     }
     int n;
-    if (strcmp(key, "buffer_size") == 0) {
-        n = snprintf(out, outlen, "%zu", cfg.buffer_size);
-    } else if (strcmp(key, "connect_timeout") == 0) {
+    if (strcmp(key, "connect_timeout") == 0) {
         n = snprintf(out, outlen, "%u", cfg.connect_timeout_s);
     } else if (strcmp(key, "idle_timeout") == 0) {
         n = snprintf(out, outlen, "%u", cfg.idle_timeout_s);
@@ -117,10 +105,6 @@ config_set_str(const char *key, const char *value) {
         return CONFIG_STR_INVALID;
     }
     unsigned long v;
-    if (strcmp(key, "buffer_size") == 0) {
-        return status_of(parse_uint(value, &v) && v <= CONFIG_BUFFER_SIZE_MAX
-                         && config_set_buffer_size((size_t) v));
-    }
     if (strcmp(key, "connect_timeout") == 0) {
         // el tope de unsigned long puede ser mayor que el de unsigned: se descarta antes de convertir
         return status_of(parse_uint(value, &v) && v <= CONFIG_CONNECT_TIMEOUT_MAX_S

@@ -17,6 +17,7 @@ una nota al final de esa entrada en vez de borrarla.
 | D7 | Formato de `METRICS` | Claves en español: las 4 del RFC ampliadas; las arma `mgmt.c` desde el snapshot | Claves en inglés iguales a los campos; `metrics_format` en `metrics.c` |
 | D8 | Credenciales del administrador de management | `-a user:pass`; sin él, `admin:admin` solo si management escucha en loopback | `-a` obligatorio; contraseña aleatoria al arrancar |
 | D9 | `USERS` en management: tabla llena y `LIST` | `ERR USERS_FULL` nuevo; buffer de salida para el peor `LIST`, armado directo | `INTERNAL_ERROR` para tabla llena; listado por partes |
+| D10 | Timeouts de `connect` e inactividad | Barrido de 1 vez por segundo sobre una lista de conexiones activas; `buffer_size` se saca de la config | Dejar las claves sin efecto; buffers configurables |
 | — | Línea de cierre con bytes y duración | No se hace (no la pide el req. 8) | — |
 
 ---
@@ -222,11 +223,14 @@ config_status config_set_str(const char *key, const char *value);
 
 | Clave | Valor | Rango |
 |-------|-------|-------|
-| `buffer_size` | bytes | 512 – 1 048 576 |
 | `connect_timeout` | segundos | 1 – 300 |
 | `idle_timeout` | segundos | 0 – 86 400 (0 = sin timeout) |
 | `sniffer` | `on` / `off` | — |
 | `log_level` | `DEBUG` / `INFO` / `ERROR` / `FATAL` | — |
+
+> Nota (D10): la clave `buffer_size` (512 – 1 048 576 bytes) estaba en esta tabla pero no
+> cambiaba nada: los buffers son arreglos fijos de 4096 bytes dentro de `struct socks5`. Se quitó
+> para no exponer una clave que no hace nada. Ver D10.
 
 - Los rangos y el formato se validan en un solo lugar, junto al estado. `mgmt.c` solo mapea
   el resultado: `NOT_FOUND` → `ERR NOT_FOUND`, `INVALID` → `ERR INVALID_ARGS`.
@@ -345,6 +349,63 @@ frenar al cliente (no hay contrapresión). El listado por partes lo resolvería 
 por management, `USERS_FULL` al pasar de 64 y el escape del punto. Anduvo también con ASan
 (`SOCKS5D=./socks5d-debug MGMT_CLIENT=./mgmt-client-debug bash test/mgmt_smoke.sh`), sin
 reportes ni leaks al cerrar con SIGINT.
+
+---
+
+## D10 — Timeouts de `connect` y de inactividad
+
+**Fecha:** 2026-12-05 · **Estado:** decidida
+
+**Contexto.** Tres de las cinco claves de `config` no hacían nada: `connect_timeout`,
+`idle_timeout` y `buffer_size`. `connecting.c` definía `CONNECT_TIMEOUT_SEC 30` con un `TODO` y
+no lo usaba, así que un `connect()` a una IP que no responde quedaba colgado hasta que el kernel
+se rendía (minutos). Como cada conexión usa 2 de los ~1024 fds de `select()`, unos pocos
+destinos colgados agotan el servidor. Además el requerimiento 7 pide cambiar configuración en
+runtime y hoy solo `log_level` lo hacía de verdad.
+
+**Opciones.** (A) timeouts reales con un barrido periódico; (B) A + buffers configurables;
+(C) sacar las claves sin efecto.
+
+**Decisión: A** (y `buffer_size` se sacó de la config).
+
+**Cómo funciona**
+- `struct socks5` entra en una **lista doble de conexiones activas** al crearse y sale al
+  liberarse. Guarda `last_activity` (cada evento de I/O del selector la actualiza) y
+  `connect_started`. Reloj monotónico (`clock_gettime(CLOCK_MONOTONIC)`), que no salta si
+  cambian la hora del sistema.
+- `main` llama a `socksv5_check_timeouts()` después de cada `selector_select`; hace trabajo a
+  lo sumo una vez por segundo (el `select_timeout` del selector pasó de 10 s a 1 s para que
+  despierte aunque no haya tráfico). Recorrer ≤ 500 conexiones una vez por segundo es barato.
+- **`connect_timeout`** (por defecto 10 s): si un `connect()` en curso lo supera se trata como
+  un fallo `ETIMEDOUT` del mismo modo que un error asíncrono: se cierra ese socket y se **prueba
+  la siguiente dirección** (requerimiento 4); si no quedan, se responde **`REP 0x06`**. El
+  tiempo corre **por cada dirección**, no en total. Para hacer la transición fuera de un evento
+  de I/O se agregó `stm_force_state()` a `stm.c` (envuelve el `jump` interno; marcado `EXT`).
+- **`idle_timeout`** (por defecto 300 s, 0 = nunca): se cierra la conexión sin I/O en ese
+  tiempo, en cualquier estado salvo `REQUEST_RESOLV` y `REQUEST_CONNECTING`. Incluye el
+  handshake, así que un cliente que se conecta y no dice nada también se corta (protege contra
+  conexiones abiertas que no hacen nada, que gastan fds).
+- Los dos valores se leen de `config_get()` **en cada barrido**: un cambio por management se
+  aplica de inmediato, también a las conexiones y `connect()` que ya estaban en curso.
+
+**`buffer_size` fuera de la config.** Hacerlo real exige buffers de tamaño variable por conexión
+(hoy son dos arreglos fijos de `SOCKS5_BUFFER_SIZE` = 4096 dentro de `struct socks5`) y un pool de
+reuso que contemple tamaños distintos. Se dejó como **mejora futura** (va al informe, junto con la
+memoria por conexión). Mientras no haga nada, no se ofrece.
+
+**Limitaciones (van al informe)**
+1. La resolución de nombres (`REQUEST_RESOLV`) no tiene timeout propio: la acota el resolver de
+   libc. Cortarla sin esperar al thread exigiría cancelarlo.
+2. Las conexiones de **management** no tienen timeout de inactividad.
+3. Granularidad de 1 segundo: un timeout de `N` s corta entre `N` y `N + 1` s.
+4. Un `idle_timeout` de 300 s por defecto corta sesiones largas y quietas (por ejemplo un SSH
+   inactivo); se sube con `CONFIG SET idle_timeout`, o 0 para desactivarlo.
+
+**Pruebas.** `test/timeouts_smoke.py` (también `make smoke`) levanta `socks5d` y mide: corte de un
+cliente mudo (~2 s), corte en `COPY` ~3 s después del último byte y no antes si hay tráfico,
+`idle_timeout 0`, `REP 0x06` con un destino que no responde, bajar `connect_timeout` en caliente
+alcanza a un `connect()` en curso, y que no queden conexiones contadas como abiertas. Anda con
+ASan. Si el sistema no puede dejar un `connect()` colgado, ese escenario se saltea (`SKIP`).
 
 ---
 

@@ -1,4 +1,4 @@
-.PHONY: all clean test debug
+.PHONY: all clean test debug smoke
 
 CC      = gcc
 # EXTRA_CFLAGS lo usa `make debug` para agregar los sanitizers (ver más abajo).
@@ -159,3 +159,9 @@ $(BUILD)/test_stm: src/lib/stm_test.c src/lib/selector.c src/lib/stm.c
 
 clean:
 	rm -rf $(BUILD) socks5d mgmt-client socks5d-debug mgmt-client-debug
+
+# ── Pruebas de humo contra un socks5d real (necesitan bash, curl y python3) ───────────
+# Levantan el servidor, hablan SOCKS y management por TCP y miden timeouts. Tardan ~30 s.
+smoke: all
+	bash test/mgmt_smoke.sh
+	python3 test/timeouts_smoke.py
