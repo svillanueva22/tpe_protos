@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 
 #include "args.h"
+#include "accesslog.h"  // ACCESSLOG_DEFAULT_PATH
 #include "mgmt.h"  // MGMT_ADMIN_CRED_MAX
 
 // RFC 1929: ULEN y PLEN ocupan un byte y no pueden ser 0
@@ -107,6 +108,7 @@ usage(const char* progname, const int status)
             "Usage: %s [OPTION]...\n"
             "\n"
             "   -h               Imprime la ayuda y termina.\n"
+            "   -A <archivo>     Archivo del access log. Por defecto access.log (en el directorio actual).\n"
             "   -a <name>:<pass> Administrador del servicio de management (sin espacios, hasta %d bytes cada uno).\n"
             "                    Por defecto admin:admin, solo si management escucha en loopback.\n"
             "   -l <SOCKS addr>  Dirección donde servirá el proxy SOCKS. Por defecto 0.0.0.0 y ::.\n"
@@ -135,13 +137,23 @@ parse_args(const int argc, char** argv, struct socks5args* args)
     args->disectors_enabled = true;
 
     int c;
+    args->accesslog_path = ACCESSLOG_DEFAULT_PATH;
+
     bool admin_given = false;
-    while ((c = getopt(argc, argv, "ha:l:L:Np:P:u:v")) != -1)
+    while ((c = getopt(argc, argv, "hA:a:l:L:Np:P:u:v")) != -1)
     {
         switch (c)
         {
         case 'h':
             usage(argv[0], 0);
+            break;
+        case 'A':
+            if (optarg[0] == '\0')
+            {
+                fprintf(stderr, "-A needs a file name\n");
+                exit(1);
+            }
+            args->accesslog_path = optarg;
             break;
         case 'a':
             admin(optarg, &args->admin);

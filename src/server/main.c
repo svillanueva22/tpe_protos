@@ -129,8 +129,8 @@ main(const int argc, char **argv) {
     int ret = 0;
     fd_selector selector = NULL;
 
-    if (!accesslog_init(ACCESSLOG_DEFAULT_PATH)) {
-        LOG(ERROR, "abriendo el access log %s: %s", ACCESSLOG_DEFAULT_PATH, strerror(errno));
+    if (!accesslog_init(args.accesslog_path)) {
+        LOG(ERROR, "abriendo el access log %s: %s", args.accesslog_path, strerror(errno));
         return 1;
     }
 

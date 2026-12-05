@@ -29,6 +29,9 @@ struct socks5args
     // escucha en loopback, parse_args deja admin:admin y admin_is_default = true.
     struct users admin;
     bool admin_is_default;
+
+    // Archivo del access log (opción -A). Por defecto ACCESSLOG_DEFAULT_PATH.
+    char* accesslog_path;
 };
 
 /**

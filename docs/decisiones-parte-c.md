@@ -18,6 +18,7 @@ una nota al final de esa entrada en vez de borrarla.
 | D8 | Credenciales del administrador de management | `-a user:pass`; sin él, `admin:admin` solo si management escucha en loopback | `-a` obligatorio; contraseña aleatoria al arrancar |
 | D9 | `USERS` en management: tabla llena y `LIST` | `ERR USERS_FULL` nuevo; buffer de salida para el peor `LIST`, armado directo | `INTERNAL_ERROR` para tabla llena; listado por partes |
 | D10 | Timeouts de `connect` e inactividad | Barrido de 1 vez por segundo sobre una lista de conexiones activas; `buffer_size` se saca de la config | Dejar las claves sin efecto; buffers configurables |
+| D11 | Ruta del access log | `-A <archivo>`, default `access.log`; si no abre, el servidor no arranca | Variable de entorno; ruta fija; caer a stdout |
 | — | Línea de cierre con bytes y duración | No se hace (no la pide el req. 8) | — |
 
 ---
@@ -409,6 +410,31 @@ ASan. Si el sistema no puede dejar un `connect()` colgado, ese escenario se salt
 
 ---
 
+## D11 — Opción `-A <archivo>` para la ruta del access log
+
+**Decisión.** `socks5d -A <archivo>` elige dónde se escribe el access log. Sin la opción se usa
+`access.log` en el directorio actual (`ACCESSLOG_DEFAULT_PATH`). El archivo se abre al arrancar
+(en modo agregar); si no se puede abrir, el servidor **se niega a arrancar** y muestra el
+motivo (`strerror`). `-A ""` se rechaza como argumento inválido. No hay modo "a stdout".
+
+**Por qué.**
+- El requerimiento 8 pide que un admin pueda responder "¿quién se conectó a X y cuándo?": hace
+  falta poder ubicar el log donde el admin lo espera (`/var/log/...`), no solo en el cwd.
+- Arrancar sin access log en silencio dejaría al servidor funcionando sin auditoría; es
+  preferible fallar al inicio, cuando el admin está mirando.
+- Sin modo stdout: stdout/stderr ya llevan el log de depuración (`logger.h`) y mezclarlos
+  rompería el `grep` pensado para el access log.
+
+**Alternativas descartadas.** Variable de entorno (no es convención POSIX del TP, getopt es lo
+pedido); seguir con ruta fija (no se puede cambiar sin recompilar); caer a stdout si falla la
+apertura (oculta el problema).
+
+**Letra chica.** `-A` cambia la ruta solo al arrancar; reabrir el archivo en runtime
+(rotación de logs) queda como mejora posible. La letra `-A` es nueva: agregada a la tabla de
+opciones de `AGENTS.md` §7 si el equipo lo aprueba.
+
+---
+
 ## Pendientes de decidir (Parte C)
 
 Se van charlando de a una; al decidir cada una se pasa a una entrada propia arriba.
@@ -419,8 +445,5 @@ Se van charlando de a una; al decidir cada una se pasa a una entrada propia arri
 - **Consulta del access log desde management** (Parte D): solo informar la ruta del archivo
   o guardar las últimas N líneas en memoria y devolverlas por el protocolo.
 - **Zona horaria del access log**: hoy UTC (`...Z`). Alternativa: hora local con offset.
-- **Valores por defecto de `config`**: buffer 4096 bytes, timeout de connect 10 s, timeout de
-  inactividad 300 s.
+- **Valores por defecto de `config`**: timeout de connect 10 s, timeout de inactividad 300 s.
 - **Tope de usuarios en runtime**: hoy `USERS_MAX = 64` (la línea de comandos admite 10).
-- **Opción de línea de comandos** para elegir la ruta del access log (hoy fija en
-  `access.log`). Las credenciales del administrador ya están resueltas en D8.
