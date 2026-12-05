@@ -11,6 +11,7 @@ una nota al final de esa entrada en vez de borrarla.
 | D1 | E/S del access log | Archivo con buffer, un flush por vuelta del selector | Cola + fd no bloqueante; thread de log (queda como mejora pendiente) |
 | D2 | Qué IP registra | `ip=` con la IP a la que realmente se conectó, además de `dest=` | Solo el destino pedido |
 | D3 | Intentos de auth fallidos | Línea `event=auth_fail` en el mismo access log | Solo el contador; archivo aparte |
+| D4 | Firma de `accesslog_write` | Recibe `const struct request *` (Parte A) y la IP destino | Primitivos (atyp, destino como texto, puerto) |
 | — | Línea de cierre con bytes y duración | No se hace (no la pide el req. 8) | — |
 
 ---
@@ -133,6 +134,40 @@ de línea. Las líneas de requests pasan a llevar `event=request`:
 
 ---
 
+## D4 — `accesslog_write` recibe el `struct request`
+
+**Fecha:** 2026-12-05 · **Estado:** decidida
+
+**Contexto.** El contrato original recibía primitivos (usuario, cliente, tipo de dirección,
+destino como texto, puerto) para que el access log no dependiera de `request.h`. Al integrar,
+la Parte A ya tenía el `struct request` parseado en cada conexión y llamaba a
+`accesslog_write(user, client, &request, reply)`.
+
+**Opciones.** (A) primitivos: el que llama convierte la dirección a texto y arma el puerto;
+(B) recibir `const struct request *`: el log arma el texto él mismo.
+
+**Decisión: B.**
+
+```c
+void accesslog_write(const char *user, const struct sockaddr *client,
+                     const struct request *req, const struct sockaddr *dest_ip,
+                     enum socks_reply rep);
+```
+
+- El log saca de `req` el tipo de dirección, el destino (FQDN, IPv4 o IPv6 con `inet_ntop`) y el
+  puerto. `dest_port` está en network byte order (como lo deja el parser): el log hace `ntohs`.
+  Antes el que llamaba tenía que acordarse de convertirlo y era fácil equivocarse.
+- Evita que A y B repitan el código de "dirección a texto" en cada punto donde se llama.
+- Costo: el log depende de `request.h` (Parte A). Es aceptable: es un header de tipos y el
+  módulo ya conoce los códigos `REP` de RFC 1928.
+- Se pasa `enum socks_reply` en lugar de `uint8_t`, para que el compilador marque un `REP` inventado.
+- ATYP desconocido (request rechazado con `REP 0x08` antes de leer el destino): se registra
+  `atyp=unknown dest=-:0`. Usuario vacío (todavía no hubo auth): `user=-`.
+- La IP destino sigue saliendo de `s->origin_addr` (la última a la que intentó conectar B;
+  `NULL` si no hubo ninguna), tal como en D2.
+
+---
+
 ## Pendientes de decidir (Parte C)
 
 Se van charlando de a una; al decidir cada una se pasa a una entrada propia arriba.
@@ -140,9 +175,10 @@ Se van charlando de a una; al decidir cada una se pasa a una entrada propia arri
 - **Línea de cierre con bytes y duración**: descartada por ahora (no la pide el
   requerimiento 8 y obliga a la Parte B a llevar contadores por conexión). Si se quiere
   consumo por usuario, es más limpio como métrica por usuario.
-- **Firma de `accesslog_write`**: recibe primitivos (usuario, cliente, tipo de dirección,
-  destino como texto, puerto, IP destino, REP) para no depender de `request.h` (Parte A).
-  La alternativa del plan es recibir el `struct request`.
+- **`users_check` con largos explícitos**: hoy `(user, ulen, pass, plen)`, pero el parser de
+  auth de A deja los campos terminados en `'\0'` y no guarda los largos, así que `socks5nio.c`
+  pasa `strlen`. Un USERNAME con un `'\0'` embebido queda truncado en ese `strlen`. Decidir si
+  el parser guarda ULEN/PLEN o si se vuelve a la firma con strings.
 - **Consulta del access log desde management** (Parte D): solo informar la ruta del archivo
   o guardar las últimas N líneas en memoria y devolverlas por el protocolo.
 - **Zona horaria del access log**: hoy UTC (`...Z`). Alternativa: hora local con offset.
