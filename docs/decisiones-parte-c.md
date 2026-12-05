@@ -14,6 +14,7 @@ una nota al final de esa entrada en vez de borrarla.
 | D4 | Firma de `accesslog_write` | Recibe `const struct request *` (Parte A) y la IP destino | Primitivos (atyp, destino como texto, puerto) |
 | D5 | Largos de usuario/contraseña en la auth | El parser de auth guarda `ulen`/`plen` y `users_check` los recibe | `strlen` en `socks5nio.c`; rechazar `0x00` en el parser |
 | D6 | Quién traduce texto ↔ valores de `config` | `config.c` expone `config_get_str` / `config_set_str` con la tabla de claves | `mgmt.c` traduce con los setters tipados |
+| D7 | Formato de `METRICS` | Claves en español: las 4 del RFC ampliadas; las arma `mgmt.c` desde el snapshot | Claves en inglés iguales a los campos; `metrics_format` en `metrics.c` |
 | — | Línea de cierre con bytes y duración | No se hace (no la pide el req. 8) | — |
 
 ---
@@ -235,6 +236,42 @@ config_status config_set_str(const char *key, const char *value);
   reescribe ahí.
 - Toca `src/mgmt/mgmt.c` (Parte D): se borró el stub de config y `CONFIG GET/SET` llaman a
   esta API. Los nombres `log_level` y `sniffer` que ya usaba D no cambian.
+
+---
+
+## D7 — Formato de `METRICS` en el protocolo de management
+
+**Fecha:** 2026-12-05 · **Estado:** decidida
+
+**Contexto.** El stub de la Parte D devolvía 4 claves en español y el RFC prometía además un
+conteo por `REP`. `metrics.h` entrega un snapshot con más datos (pico, bytes por sentido,
+auth ok, `REP` 0x00–0x08). `mgmt-client` no parsea las claves, así que el formato era libre.
+
+**Opciones.** (A) claves en inglés iguales a los campos del snapshot; (B) claves en español,
+las del RFC ampliadas.
+
+**Decisión: B**, y el texto lo arma `mgmt.c` (`mgmt_format_metrics`) a partir de
+`metrics_get()`. Una línea `clave=valor` por métrica, siempre en este orden:
+
+```
+conexiones_historicas  conexiones_concurrentes  conexiones_pico
+bytes_cliente_a_origen bytes_origen_a_cliente   bytes_totales (suma de los dos)
+auth_ok                fallos_auth
+rep_0x00 … rep_0x08
+```
+
+- Las 4 claves del RFC se mantienen; el resto se agrega. El idioma coincide con el de los
+  mensajes `ERR` del protocolo.
+- ¿Por qué lo formatea `mgmt.c` y no `metrics.c`, si en D6 fue al revés? En `config` había
+  validación de rangos que conviene tener junto al estado. `metrics` solo entrega números
+  sin reglas: armar el texto es presentación del protocolo y le toca a D.
+- Las métricas son **solo del proxy SOCKS**: se sacó de `mgmt.c` el conteo de sus propias
+  conexiones y bytes (sumaba al mismo contador que SOCKS). Un `AUTH` fallido del administrador
+  ya no suma a `fallos_auth` (que es RFC 1929); queda como línea `INFO` en el log de debug.
+- El buffer de la respuesta pasó de 512 a 1024 bytes (17 líneas ≈ 400 bytes). Si algún día no
+  alcanza, el texto se corta en una línea completa, nunca a la mitad.
+- Toca archivos de la Parte D: `mgmt.c`, `mgmt.h` (declara `mgmt_format_metrics`) y
+  `docs/mgmt-rfc.txt` (sección 6 y ejemplo de sesión). Test: `test/mgmt_metrics_test.c`.
 
 ---
 

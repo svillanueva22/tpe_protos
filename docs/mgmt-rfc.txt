@@ -71,9 +71,24 @@ Version 1.0
 6. COMANDOS (post-autenticacion)
 
    METRICS
-       Devuelve, en formato de listado multilinea, las metricas acumuladas:
-       conexiones historicas, concurrentes, bytes transferidos, fallos de
-       autenticacion, y un conteo por codigo de REP de SOCKS5.
+       Devuelve, en formato de listado multilinea, las metricas acumuladas
+       del proxy SOCKS (el trafico del propio management no se cuenta), una
+       por linea con la forma clave=valor y siempre en este orden:
+
+           conexiones_historicas    conexiones SOCKS aceptadas desde que
+                                    arranco el servidor
+           conexiones_concurrentes  conexiones SOCKS abiertas ahora
+           conexiones_pico          maximo de concurrentes que se vio
+           bytes_cliente_a_origen   bytes transferidos cliente -> origen
+           bytes_origen_a_cliente   bytes transferidos origen -> cliente
+           bytes_totales            suma de los dos anteriores
+           auth_ok                  autenticaciones RFC 1929 exitosas
+           fallos_auth              autenticaciones RFC 1929 rechazadas
+           rep_0x00 ... rep_0x08    respuestas SOCKS enviadas por codigo
+                                    REP (0x00 = exito); 9 lineas
+
+       Los valores son enteros decimales sin signo. Las metricas son
+       volatiles: se ponen en cero al reiniciar el servidor.
 
    USERS LIST
        Listado multilinea de usuarios configurados (sin mostrar passwords).
@@ -120,8 +135,21 @@ Version 1.0
    S: OK
    S: conexiones_historicas=42
    S: conexiones_concurrentes=3
+   S: conexiones_pico=7
+   S: bytes_cliente_a_origen=65536
+   S: bytes_origen_a_cliente=983040
    S: bytes_totales=1048576
+   S: auth_ok=40
    S: fallos_auth=2
+   S: rep_0x00=39
+   S: rep_0x01=0
+   S: rep_0x02=0
+   S: rep_0x03=0
+   S: rep_0x04=1
+   S: rep_0x05=2
+   S: rep_0x06=0
+   S: rep_0x07=0
+   S: rep_0x08=0
    S: .
    C: USERS ADD pepe 1234
    S: OK

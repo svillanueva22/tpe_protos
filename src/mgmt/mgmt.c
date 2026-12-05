@@ -14,6 +14,7 @@
 #include "netutils.h"
 #include "logger.h"
 #include "config.h"
+#include "metrics.h"
 #include "mgmt.h"
 #include "mgmt_parse.h"
 
@@ -74,14 +75,32 @@ static void users_list(char *out, size_t outcap) {
     }
 }
 
-static struct {
-    unsigned long historicas, concurrentes, bytes_totales, fallos_auth;
-} g_metrics;
+/* Las metricas son las reales: metrics.h (Parte C, decision D7). Son del proxy SOCKS:
+ * el trafico y las conexiones del propio management NO se cuentan ahi. */
 
-static void metrics_get(char *out, size_t outcap) {
-    snprintf(out, outcap,
-        "conexiones_historicas=%lu\nconexiones_concurrentes=%lu\nbytes_totales=%lu\nfallos_auth=%lu\n",
-        g_metrics.historicas, g_metrics.concurrentes, g_metrics.bytes_totales, g_metrics.fallos_auth);
+/* Arma el texto del comando METRICS (una linea `clave=valor` por metrica). */
+void mgmt_format_metrics(char *out, size_t outcap) {
+    struct metrics_snapshot m;
+    metrics_get(&m);
+    size_t n = 0;
+    out[0] = '\0';
+#define ADD(...) do { \
+        int w_ = snprintf(out + n, outcap - n, __VA_ARGS__); \
+        if (w_ < 0 || (size_t) w_ >= outcap - n) { out[n] = '\0'; return; } \
+        n += (size_t) w_; \
+    } while (0)
+    ADD("conexiones_historicas=%llu\n",   (unsigned long long) m.conn_total);
+    ADD("conexiones_concurrentes=%llu\n", (unsigned long long) m.conn_current);
+    ADD("conexiones_pico=%llu\n",         (unsigned long long) m.conn_peak);
+    ADD("bytes_cliente_a_origen=%llu\n",  (unsigned long long) m.bytes_c2o);
+    ADD("bytes_origen_a_cliente=%llu\n",  (unsigned long long) m.bytes_o2c);
+    ADD("bytes_totales=%llu\n",           (unsigned long long) (m.bytes_c2o + m.bytes_o2c));
+    ADD("auth_ok=%llu\n",                 (unsigned long long) m.auth_ok);
+    ADD("fallos_auth=%llu\n",             (unsigned long long) m.auth_fail);
+    for (unsigned rep = 0; rep <= METRICS_REP_MAX; rep++) {
+        ADD("rep_0x%02x=%llu\n", rep, (unsigned long long) m.rep[rep]);
+    }
+#undef ADD
 }
 
 /* La configuracion ya es la real: config.h (Parte C, decision D6). */
@@ -158,7 +177,7 @@ mgmt_dispatch(struct mgmt_conn *c, char *line) {
                 c->authenticated = 1;
                 mgmt_queue_line(c, "OK");
             } else {
-                g_metrics.fallos_auth++;
+                LOG(INFO, "mgmt: AUTH fallido");
                 mgmt_queue_line(c, "ERR BAD_AUTH credenciales invalidas");
             }
         } else {
@@ -173,8 +192,8 @@ mgmt_dispatch(struct mgmt_conn *c, char *line) {
         return;
     }
     if (strcasecmp(cmd.argv[0], "METRICS") == 0 && argc == 1) {
-        char payload[512];
-        metrics_get(payload, sizeof(payload));
+        char payload[1024];  /* 17 lineas de metricas: ~450 bytes */
+        mgmt_format_metrics(payload, sizeof(payload));
         mgmt_queue_multiline(c, payload);
         return;
     }
@@ -244,7 +263,6 @@ mgmt_read(struct selector_key *key) {
         mgmt_conn_shutdown(key);
         return;
     }
-    g_metrics.bytes_totales += (unsigned long) n;
 
     char line[MGMT_LINE_MAX];
     for (ssize_t i = 0; i < n; i++) {
@@ -285,7 +303,6 @@ mgmt_write(struct selector_key *key) {
 static void
 mgmt_close(struct selector_key *key) {
     close(key->fd);
-    if (g_metrics.concurrentes > 0) g_metrics.concurrentes--;
     free(ATTACHMENT(key));
 }
 
@@ -321,8 +338,6 @@ mgmt_passive_accept(struct selector_key *key) {
         sockaddr_to_human(addrbuf, sizeof(addrbuf), (struct sockaddr *) &client_addr));
 
     mgmt_queue_line(c, "MGMT 1.0");
-    g_metrics.historicas++;
-    g_metrics.concurrentes++;
 
     if (SELECTOR_SUCCESS != selector_register(key->s, client, &mgmt_handler, OP_WRITE, c)) {
         LOG(ERROR, "mgmt: no se pudo registrar la conexion en el selector");
