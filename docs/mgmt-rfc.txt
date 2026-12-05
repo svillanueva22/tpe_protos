@@ -91,10 +91,17 @@ Version 1.0
        volatiles: se ponen en cero al reiniciar el servidor.
 
    USERS LIST
-       Listado multilinea de usuarios configurados (sin mostrar passwords).
+       Listado multilinea de usuarios configurados (sin mostrar passwords),
+       un nombre por linea. Para que ningun nombre se confunda con el
+       terminador del listado, un nombre que empieza con '.' se envia con
+       otro '.' adelante (igual que el "dot-stuffing" de POP3): el cliente
+       debe quitar un '.' inicial de cada linea del listado. Los caracteres
+       de control dentro de un nombre se reemplazan por '_'.
 
    USERS ADD <usuario> <password>
-       Da de alta un usuario. ERR USER_EXISTS si ya existe.
+       Da de alta un usuario. Usuario y password de 1 a 255 bytes (ERR
+       INVALID_ARGS si no). ERR USER_EXISTS si ya existe; ERR USERS_FULL si
+       se alcanzo el maximo de usuarios (64).
 
    USERS DEL <usuario>
        Da de baja un usuario. ERR NOT_FOUND si no existe.
@@ -124,6 +131,7 @@ Version 1.0
    INVALID_ARGS         -- cantidad o formato de argumentos invalido
    NOT_FOUND            -- el recurso (usuario, clave de config) no existe
    USER_EXISTS          -- alta de un usuario que ya existe
+   USERS_FULL           -- no se pueden dar de alta mas usuarios (maximo 64)
    INTERNAL_ERROR        -- error interno del servidor
 
 8. EJEMPLO DE SESION

@@ -16,6 +16,7 @@ una nota al final de esa entrada en vez de borrarla.
 | D6 | Quién traduce texto ↔ valores de `config` | `config.c` expone `config_get_str` / `config_set_str` con la tabla de claves | `mgmt.c` traduce con los setters tipados |
 | D7 | Formato de `METRICS` | Claves en español: las 4 del RFC ampliadas; las arma `mgmt.c` desde el snapshot | Claves en inglés iguales a los campos; `metrics_format` en `metrics.c` |
 | D8 | Credenciales del administrador de management | `-a user:pass`; sin él, `admin:admin` solo si management escucha en loopback | `-a` obligatorio; contraseña aleatoria al arrancar |
+| D9 | `USERS` en management: tabla llena y `LIST` | `ERR USERS_FULL` nuevo; buffer de salida para el peor `LIST`, armado directo | `INTERNAL_ERROR` para tabla llena; listado por partes |
 | — | Línea de cierre con bytes y duración | No se hace (no la pide el req. 8) | — |
 
 ---
@@ -308,6 +309,42 @@ management escucha en loopback; (C) contraseña aleatoria impresa al arrancar.
    seguridad del RFC): se asume una interfaz de confianza, y la regla de loopback lo refuerza.
 3. `::ffff:127.0.0.1` (IPv4 mapeada) no se considera loopback: se pide `-a`. Es lo conservador.
 4. Si la cátedra publica otro nombre de opción para las credenciales, hay que adaptar `args.c`.
+
+---
+
+## D9 — Management usa la tabla de usuarios real: `USERS_FULL` y `USERS LIST`
+
+**Fecha:** 2026-12-05 · **Estado:** decidida
+
+**Contexto.** Al reemplazar el stub de usuarios de `mgmt.c` por `users.h` había que decidir qué
+responder cuando la tabla está llena y cómo listar hasta 64 usuarios sin truncar (el buffer de
+salida era de 2048 bytes y el intermedio de 512).
+
+**Decisión.**
+1. **`ERR USERS_FULL`** (código nuevo en el RFC, sección 7) cuando `users_add` devuelve
+   `USERS_ERR_FULL`. Se prefirió a `INTERNAL_ERROR`, que sugiere una falla del servidor cuando en
+   realidad se alcanzó un límite. El resto del mapeo: `EXISTS` → `USER_EXISTS`, `NOT_FOUND` →
+   `NOT_FOUND`, `INVALID` → `INVALID_ARGS`.
+2. **Buffer de salida dimensionado para el peor `LIST`** (opción A, no listado por partes):
+   `MGMT_WBUF_SIZE = USERS_MAX × (USERS_CRED_MAX + 2) + 1024` ≈ 17 KB por conexión de management
+   (son pocas). `USERS LIST` escribe línea por línea con `users_name_at(i)` directo al buffer,
+   sin copia intermedia.
+
+**Dos cuidados en `USERS LIST` para que el listado no se confunda con el protocolo:**
+- Un nombre que empieza con `.` se envía con otro `.` adelante (como el *dot-stuffing* de POP3),
+  porque un usuario llamado `.` (posible con `-u .:pw`) sería idéntico al terminador. El RFC lo
+  documenta y `mgmt-client` quita el `.` de escape.
+- Los caracteres de control en un nombre (posibles con `-u`) se reemplazan por `_`.
+
+**Limitación (va al informe).** Un cliente que manda muchos comandos seguidos sin leer las
+respuestas puede llenar el buffer de salida; hoy eso se trunca con un log de error en vez de
+frenar al cliente (no hay contrapresión). El listado por partes lo resolvería y quedó como mejora.
+
+**Prueba de punta a punta.** `test/mgmt_smoke.sh` levanta `socks5d` y verifica por TCP y con
+`mgmt-client`: `AUTH`, `USERS`, `CONFIG`, `METRICS`, que el proxy use los usuarios dados de alta
+por management, `USERS_FULL` al pasar de 64 y el escape del punto. Anduvo también con ASan
+(`SOCKS5D=./socks5d-debug MGMT_CLIENT=./mgmt-client-debug bash test/mgmt_smoke.sh`), sin
+reportes ni leaks al cerrar con SIGINT.
 
 ---
 

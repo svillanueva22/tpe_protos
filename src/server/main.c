@@ -35,26 +35,6 @@ passive_close(struct selector_key *key) {
     close(key->fd);
 }
 
-// TODO Parte D: reemplazar por mgmt_passive_accept
-static void
-passive_accept(struct selector_key *key) {
-    struct sockaddr_storage client_addr;
-    socklen_t client_addr_len = sizeof(client_addr);
-
-    const int client = accept(key->fd, (struct sockaddr *) &client_addr, &client_addr_len);
-    if (client < 0) {
-        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR && errno != ECONNABORTED) {
-            LOG(ERROR, "accept: %s", strerror(errno));
-        }
-        return;
-    }
-
-    char buff[SOCKADDR_TO_HUMAN_MIN];
-    LOG(INFO, "conexión %s desde %s", (const char *) key->data,
-        sockaddr_to_human(buff, sizeof(buff), (struct sockaddr *) &client_addr));
-    close(client);
-}
-
 static int
 passive_socket(const char *addr, const unsigned short port) {
     char service[6];
@@ -186,7 +166,7 @@ main(const int argc, char **argv) {
         .handle_close = passive_close,
     };
     static const struct fd_handler mng_handler = {
-        .handle_read  = passive_accept,
+        .handle_read  = mgmt_passive_accept,
         .handle_close = passive_close,
     };
 
@@ -222,6 +202,7 @@ finally:
     }
     selector_close();
     socksv5_pool_destroy();
+    mgmt_pool_destroy();
     accesslog_close();
     return ret;
 }
