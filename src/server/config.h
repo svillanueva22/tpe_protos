@@ -57,4 +57,35 @@ bool config_set_idle_timeout(unsigned seconds);
 void config_set_sniffer(bool enabled);
 bool config_set_log_level(LOG_LEVEL level);
 
+/**
+ * API de texto para el protocolo de management (decisión D6 en docs/decisiones-parte-c.md).
+ * La tabla de claves, el formato de los valores y la validación de rangos viven acá, así
+ * management solo reenvía lo que escribió el administrador.
+ *
+ * Claves (en minúsculas) y valores:
+ *   buffer_size      bytes, entero en [CONFIG_BUFFER_SIZE_MIN, CONFIG_BUFFER_SIZE_MAX]
+ *   connect_timeout  segundos, entero en [CONFIG_CONNECT_TIMEOUT_MIN_S, CONFIG_CONNECT_TIMEOUT_MAX_S]
+ *   idle_timeout     segundos, entero en [0, CONFIG_IDLE_TIMEOUT_MAX_S]; 0 = sin timeout
+ *   sniffer          on | off
+ *   log_level        DEBUG | INFO | ERROR | FATAL
+ *
+ * Los enteros son solo dígitos decimales (sin signo, espacios ni basura al final). Los
+ * valores on/off y los niveles de log no distinguen mayúsculas de minúsculas.
+ */
+typedef enum {
+    CONFIG_STR_OK = 0,
+    CONFIG_STR_NOT_FOUND,  // la clave no existe
+    CONFIG_STR_INVALID,    // el valor no se entiende o está fuera de rango (no cambia nada)
+} config_status;
+
+/**
+ * Escribe en `out` el valor actual de `key` como texto, terminado en '\0'.
+ * @return CONFIG_STR_NOT_FOUND si la clave no existe; CONFIG_STR_INVALID si `outlen` no
+ *         alcanza (nunca pasa con un buffer de 32 bytes o más).
+ */
+config_status config_get_str(const char *key, char *out, size_t outlen);
+
+/** Cambia `key` a `value` (texto) validando el rango. Si falla no modifica nada. */
+config_status config_set_str(const char *key, const char *value);
+
 #endif

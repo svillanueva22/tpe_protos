@@ -13,6 +13,7 @@ una nota al final de esa entrada en vez de borrarla.
 | D3 | Intentos de auth fallidos | Línea `event=auth_fail` en el mismo access log | Solo el contador; archivo aparte |
 | D4 | Firma de `accesslog_write` | Recibe `const struct request *` (Parte A) y la IP destino | Primitivos (atyp, destino como texto, puerto) |
 | D5 | Largos de usuario/contraseña en la auth | El parser de auth guarda `ulen`/`plen` y `users_check` los recibe | `strlen` en `socks5nio.c`; rechazar `0x00` en el parser |
+| D6 | Quién traduce texto ↔ valores de `config` | `config.c` expone `config_get_str` / `config_set_str` con la tabla de claves | `mgmt.c` traduce con los setters tipados |
 | — | Línea de cierre con bytes y duración | No se hace (no la pide el req. 8) | — |
 
 ---
@@ -195,6 +196,45 @@ qué acepta el servidor: C rechazaría tráfico válido según el RFC.
   lo que `s->username` y el access log quedan consistentes.
 - `accesslog_auth_fail` recibe `ulen` real: los bytes `0x00` del intento fallido se loguean como `_`.
 - Toca archivos de la Parte A (`auth.h`, `auth.c`, `socks5nio.c`): hay que avisarle.
+
+---
+
+## D6 — `config` expone una API de texto para management
+
+**Fecha:** 2026-12-05 · **Estado:** decidida
+
+**Contexto.** Los stubs de la Parte D hablaban en texto (`CONFIG GET log_level` → `INFO`),
+mientras que `config.h` tenía setters tipados con rango. Había que decidir quién traduce.
+
+**Opciones.** (A) `config.c` expone `config_get_str(key, out, n)` / `config_set_str(key, value)`
+con la tabla de claves; (B) `mgmt.c` mapea claves y parsea valores con los setters tipados.
+
+**Decisión: A.**
+
+```c
+typedef enum { CONFIG_STR_OK, CONFIG_STR_NOT_FOUND, CONFIG_STR_INVALID } config_status;
+config_status config_get_str(const char *key, char *out, size_t outlen);
+config_status config_set_str(const char *key, const char *value);
+```
+
+| Clave | Valor | Rango |
+|-------|-------|-------|
+| `buffer_size` | bytes | 512 – 1 048 576 |
+| `connect_timeout` | segundos | 1 – 300 |
+| `idle_timeout` | segundos | 0 – 86 400 (0 = sin timeout) |
+| `sniffer` | `on` / `off` | — |
+| `log_level` | `DEBUG` / `INFO` / `ERROR` / `FATAL` | — |
+
+- Los rangos y el formato se validan en un solo lugar, junto al estado. `mgmt.c` solo mapea
+  el resultado: `NOT_FOUND` → `ERR NOT_FOUND`, `INVALID` → `ERR INVALID_ARGS`.
+- Los enteros son solo dígitos decimales: `-1`, `+4096`, ` 4096`, `4096x` y los desbordes se
+  rechazan (`strtoul` aceptaría los primeros). `sniffer` y `log_level` no distinguen
+  mayúsculas; las claves sí (van en minúsculas). Un valor inválido no cambia nada.
+- Costo asumido: `config.c` conoce los nombres de las claves y el formato de texto. Es una
+  tabla de cinco entradas y está en un solo archivo; si el formato del protocolo cambiara se
+  reescribe ahí.
+- Toca `src/mgmt/mgmt.c` (Parte D): se borró el stub de config y `CONFIG GET/SET` llaman a
+  esta API. Los nombres `log_level` y `sniffer` que ya usaba D no cambian.
 
 ---
 

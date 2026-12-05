@@ -13,6 +13,7 @@
 #include "buffer.h"
 #include "netutils.h"
 #include "logger.h"
+#include "config.h"
 #include "mgmt.h"
 #include "mgmt_parse.h"
 
@@ -83,15 +84,7 @@ static void metrics_get(char *out, size_t outcap) {
         g_metrics.historicas, g_metrics.concurrentes, g_metrics.bytes_totales, g_metrics.fallos_auth);
 }
 
-static int config_get(const char *key, char *out, size_t outcap) {
-    if (strcmp(key, "log_level") == 0) { snprintf(out, outcap, "INFO"); return 0; }
-    if (strcmp(key, "sniffer") == 0)   { snprintf(out, outcap, "off");  return 0; }
-    return -1;
-}
-static int config_set(const char *key, const char *value) {
-    (void) key; (void) value;
-    return 0;
-}
+/* La configuracion ya es la real: config.h (Parte C, decision D6). */
 /* --------------------------------------------------------------------- */
 
 struct mgmt_conn {
@@ -206,15 +199,28 @@ mgmt_dispatch(struct mgmt_conn *c, char *line) {
     if (strcasecmp(cmd.argv[0], "CONFIG") == 0 && argc >= 2) {
         if (strcasecmp(cmd.argv[1], "GET") == 0 && argc == 3) {
             char value[128];
-            if (config_get(cmd.argv[2], value, sizeof(value)) == 0) {
+            const config_status st = config_get_str(cmd.argv[2], value, sizeof(value));
+            if (st == CONFIG_STR_OK) {
                 char resp[160];
                 snprintf(resp, sizeof(resp), "OK %s", value);
                 mgmt_queue_line(c, resp);
-            } else {
+            } else if (st == CONFIG_STR_NOT_FOUND) {
                 mgmt_queue_line(c, "ERR NOT_FOUND clave de configuracion inexistente");
+            } else {
+                mgmt_queue_line(c, "ERR INTERNAL_ERROR no se pudo leer la clave");
             }
         } else if (strcasecmp(cmd.argv[1], "SET") == 0 && argc == 4) {
-            mgmt_queue_line(c, config_set(cmd.argv[2], cmd.argv[3]) == 0 ? "OK" : "ERR INVALID_ARGS valor invalido");
+            switch (config_set_str(cmd.argv[2], cmd.argv[3])) {
+                case CONFIG_STR_OK:
+                    mgmt_queue_line(c, "OK");
+                    break;
+                case CONFIG_STR_NOT_FOUND:
+                    mgmt_queue_line(c, "ERR NOT_FOUND clave de configuracion inexistente");
+                    break;
+                default:
+                    mgmt_queue_line(c, "ERR INVALID_ARGS valor invalido para esa clave");
+                    break;
+            }
         } else {
             mgmt_queue_line(c, "ERR INVALID_ARGS subcomando de CONFIG invalido");
         }
