@@ -19,7 +19,7 @@
 #include "mgmt_parse.h"
 
 #define MGMT_WBUF_SIZE 2048
-#define MGMT_ADMIN_MAX 64
+#define MGMT_ADMIN_MAX (MGMT_ADMIN_CRED_MAX + 1)
 #define MAX_STUB_USERS 16
 
 /* ---------------------------------------------------------------------
@@ -27,6 +27,19 @@
  * --------------------------------------------------------------------- */
 static char g_admin_user[MGMT_ADMIN_MAX];
 static char g_admin_pass[MGMT_ADMIN_MAX];
+
+/* Compara sin cortar en la primera diferencia, para no filtrar por tiempo cuanto acerto
+ * (igual criterio que users_check). `a` es lo que mando el cliente; `b` la credencial real. */
+static int
+ct_equal(const char *a, const char *b) {
+    const size_t alen = strlen(a), blen = strlen(b);
+    unsigned char diff = (unsigned char) (alen != blen);
+    const size_t n = alen < blen ? alen : blen;
+    for (size_t i = 0; i < n; i++) {
+        diff |= (unsigned char) (a[i] ^ b[i]);
+    }
+    return diff == 0;
+}
 
 /* ---------------------------------------------------------------------
  * STUBS locales (usuarios de SOCKS, metricas, config). Reemplazar por
@@ -173,7 +186,8 @@ mgmt_dispatch(struct mgmt_conn *c, char *line) {
 
     if (!c->authenticated) {
         if (strcasecmp(cmd.argv[0], "AUTH") == 0 && argc == 3) {
-            if (strcmp(cmd.argv[1], g_admin_user) == 0 && strcmp(cmd.argv[2], g_admin_pass) == 0) {
+            /* & y no &&: se evalua siempre el par completo, usuario y contrasena */
+            if (ct_equal(cmd.argv[1], g_admin_user) & ct_equal(cmd.argv[2], g_admin_pass)) {
                 c->authenticated = 1;
                 mgmt_queue_line(c, "OK");
             } else {

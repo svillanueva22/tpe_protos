@@ -15,6 +15,7 @@ una nota al final de esa entrada en vez de borrarla.
 | D5 | Largos de usuario/contraseña en la auth | El parser de auth guarda `ulen`/`plen` y `users_check` los recibe | `strlen` en `socks5nio.c`; rechazar `0x00` en el parser |
 | D6 | Quién traduce texto ↔ valores de `config` | `config.c` expone `config_get_str` / `config_set_str` con la tabla de claves | `mgmt.c` traduce con los setters tipados |
 | D7 | Formato de `METRICS` | Claves en español: las 4 del RFC ampliadas; las arma `mgmt.c` desde el snapshot | Claves en inglés iguales a los campos; `metrics_format` en `metrics.c` |
+| D8 | Credenciales del administrador de management | `-a user:pass`; sin él, `admin:admin` solo si management escucha en loopback | `-a` obligatorio; contraseña aleatoria al arrancar |
 | — | Línea de cierre con bytes y duración | No se hace (no la pide el req. 8) | — |
 
 ---
@@ -275,6 +276,41 @@ rep_0x00 … rep_0x08
 
 ---
 
+## D8 — Credenciales del administrador de management
+
+**Fecha:** 2026-12-05 · **Estado:** decidida
+
+**Contexto.** El RFC de management pide autenticar al administrador con credenciales
+configuradas por línea de comandos, y deja la opción a la Parte C. El enunciado no fija
+credenciales y dice que los parámetros exactos se publican en otro documento.
+
+**Opciones.** (A) `-a` obligatorio; (B) `-a` opcional con default `admin:admin` solo si
+management escucha en loopback; (C) contraseña aleatoria impresa al arrancar.
+
+**Decisión: B.**
+
+- `-a <name>:<pass>` define el administrador.
+- Sin `-a`: si `-L` es una IP de loopback (`127.0.0.0/8` o `::1`) se usa `admin:admin` y el
+  servidor avisa por stderr al arrancar. Si `-L` es cualquier otra dirección, **el servidor se
+  niega a arrancar** pidiendo `-a`. Así nunca queda una credencial conocida alcanzable desde la
+  red. El valor por defecto de `-L` es `127.0.0.1`, por lo que probar en local no pide nada.
+- Validación en `args.c` (`mgmt.h` define `MGMT_ADMIN_CRED_MAX = 100`): ambos campos de 1 a 100
+  bytes y **sin espacios**. El protocolo manda `AUTH <user> <pass>` separado por espacios en una
+  línea de 256 bytes, así que un espacio dentro de un campo o un campo largo nunca podrían
+  autenticar. Antes `mgmt_init` truncaba a 63 bytes sin avisar.
+- La comparación del `AUTH` es en tiempo constante (igual criterio que `users_check`) y evalúa
+  usuario y contraseña siempre, para no filtrar cuál de los dos falló por tiempo.
+- `mgmt_init` quedó declarada en `mgmt.h` y `main.c` la llama antes de aceptar conexiones.
+
+**Limitaciones (van al informe).**
+1. `-a user:pass` queda visible en `argv` (`ps`), igual que `-u`.
+2. Las credenciales viajan en texto plano por el canal de management (ver sección de
+   seguridad del RFC): se asume una interfaz de confianza, y la regla de loopback lo refuerza.
+3. `::ffff:127.0.0.1` (IPv4 mapeada) no se considera loopback: se pide `-a`. Es lo conservador.
+4. Si la cátedra publica otro nombre de opción para las credenciales, hay que adaptar `args.c`.
+
+---
+
 ## Pendientes de decidir (Parte C)
 
 Se van charlando de a una; al decidir cada una se pasa a una entrada propia arriba.
@@ -289,5 +325,4 @@ Se van charlando de a una; al decidir cada una se pasa a una entrada propia arri
   inactividad 300 s.
 - **Tope de usuarios en runtime**: hoy `USERS_MAX = 64` (la línea de comandos admite 10).
 - **Opción de línea de comandos** para elegir la ruta del access log (hoy fija en
-  `access.log`) y para las credenciales del administrador de management (esta última
-  depende del diseño de la Parte D).
+  `access.log`). Las credenciales del administrador ya están resueltas en D8.

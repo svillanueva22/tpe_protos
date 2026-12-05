@@ -4,8 +4,11 @@
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 
 #include "args.h"
+#include "mgmt.h"  // MGMT_ADMIN_CRED_MAX
 
 // RFC 1929: ULEN y PLEN ocupan un byte y no pueden ser 0
 #define MAX_CREDENTIAL_LEN 255
@@ -52,6 +55,42 @@ user(char* s, struct users* user)
     user->pass = p;
 }
 
+// Credenciales del administrador de management (-a). El protocolo las manda en una línea de
+// texto separada por espacios ("AUTH <user> <pass>"), por eso no pueden llevar espacios,
+// y el largo está acotado para que la línea entre en MGMT_LINE_MAX.
+static void
+admin(char* s, struct users* admin)
+{
+    user(s, admin);  // separa user:pass y exige que ninguno esté vacío
+    if (strlen(admin->name) > MGMT_ADMIN_CRED_MAX || strlen(admin->pass) > MGMT_ADMIN_CRED_MAX)
+    {
+        fprintf(stderr, "admin user and password must be 1-%d bytes long\n", MGMT_ADMIN_CRED_MAX);
+        exit(1);
+    }
+    if (strpbrk(admin->name, " \t") != NULL || strpbrk(admin->pass, " \t") != NULL)
+    {
+        fprintf(stderr, "admin user and password cannot contain spaces\n");
+        exit(1);
+    }
+}
+
+// true si `addr` es una IP literal de loopback (127.0.0.0/8 o ::1)
+static bool
+is_loopback(const char* addr)
+{
+    struct in_addr a4;
+    struct in6_addr a6;
+    if (inet_pton(AF_INET, addr, &a4) == 1)
+    {
+        return (ntohl(a4.s_addr) & 0xff000000u) == 0x7f000000u;
+    }
+    if (inet_pton(AF_INET6, addr, &a6) == 1)
+    {
+        return IN6_IS_ADDR_LOOPBACK(&a6);
+    }
+    return false;
+}
+
 static void
 version(void)
 {
@@ -68,6 +107,8 @@ usage(const char* progname, const int status)
             "Usage: %s [OPTION]...\n"
             "\n"
             "   -h               Imprime la ayuda y termina.\n"
+            "   -a <name>:<pass> Administrador del servicio de management (sin espacios, hasta %d bytes cada uno).\n"
+            "                    Por defecto admin:admin, solo si management escucha en loopback.\n"
             "   -l <SOCKS addr>  Dirección donde servirá el proxy SOCKS. Por defecto 0.0.0.0 y ::.\n"
             "   -L <conf  addr>  Dirección donde servirá el servicio de management. Por defecto 127.0.0.1.\n"
             "   -N               Deshabilita los disectores de credenciales.\n"
@@ -76,7 +117,7 @@ usage(const char* progname, const int status)
             "   -u <name>:<pass> Usuario y contraseña de usuario que puede usar el proxy. Hasta 10.\n"
             "   -v               Imprime información sobre la versión y termina.\n"
             "\n",
-            progname);
+            progname, MGMT_ADMIN_CRED_MAX);
     exit(status);
 }
 
@@ -94,12 +135,17 @@ parse_args(const int argc, char** argv, struct socks5args* args)
     args->disectors_enabled = true;
 
     int c;
-    while ((c = getopt(argc, argv, "hl:L:Np:P:u:v")) != -1)
+    bool admin_given = false;
+    while ((c = getopt(argc, argv, "ha:l:L:Np:P:u:v")) != -1)
     {
         switch (c)
         {
         case 'h':
             usage(argv[0], 0);
+            break;
+        case 'a':
+            admin(optarg, &args->admin);
+            admin_given = true;
             break;
         case 'l':
             args->socks_addr = optarg;
@@ -150,5 +196,20 @@ parse_args(const int argc, char** argv, struct socks5args* args)
         }
         fprintf(stderr, "\n");
         exit(1);
+    }
+
+    // Sin -a solo se acepta el admin por defecto si management no es alcanzable desde la red:
+    // una credencial conocida (admin:admin) expuesta en otra interfaz sería un hueco (D8).
+    if (!admin_given)
+    {
+        if (!is_loopback(args->mng_addr))
+        {
+            fprintf(stderr, "management escucha en %s, que no es loopback: hay que pasar -a <name>:<pass>\n",
+                    args->mng_addr);
+            exit(1);
+        }
+        args->admin.name = "admin";
+        args->admin.pass = "admin";
+        args->admin_is_default = true;
     }
 }

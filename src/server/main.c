@@ -16,6 +16,7 @@
 #include "config.h"
 #include "logger.h"
 #include "metrics.h"
+#include "mgmt.h"
 #include "netutils.h"
 #include "selector.h"
 #include "socks5nio.h"
@@ -129,6 +130,11 @@ main(const int argc, char **argv) {
     config_init(args.disectors_enabled);
     users_init();
     metrics_init();
+    mgmt_init(args.admin.name, args.admin.pass);
+    if (args.admin_is_default) {
+        LOG(ERROR, "management usa el administrador por defecto (admin:admin): "
+                   "pasá -a <name>:<pass> para cambiarlo");
+    }
     for (int i = 0; i < args.nusers; i++) {
         const users_status us = users_add(args.users[i].name, args.users[i].pass);
         if (us != USERS_OK) {

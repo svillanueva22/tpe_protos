@@ -24,6 +24,11 @@ struct socks5args
 
     struct users users[MAX_USERS];
     int nusers;
+
+    // Administrador del protocolo de management (opción -a). Si no se pasó y management
+    // escucha en loopback, parse_args deja admin:admin y admin_is_default = true.
+    struct users admin;
+    bool admin_is_default;
 };
 
 /**
