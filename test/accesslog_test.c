@@ -35,6 +35,40 @@ client_v4(void) {
     return addr_v4("192.0.2.7", 51234);
 }
 
+// Requests como los deja el parser de la Parte A: dest_port en network byte order.
+static struct request
+req_fqdn(const char *name, const unsigned short port) {
+    struct request r;
+    memset(&r, 0, sizeof(r));
+    r.cmd = SOCKS_CMD_CONNECT;
+    r.atyp = SOCKS_ATYP_DOMAIN;
+    snprintf(r.dest.fqdn, sizeof(r.dest.fqdn), "%s", name);
+    r.dest_port = htons(port);
+    return r;
+}
+
+static struct request
+req_v4(const char *ip, const unsigned short port) {
+    struct request r;
+    memset(&r, 0, sizeof(r));
+    r.cmd = SOCKS_CMD_CONNECT;
+    r.atyp = SOCKS_ATYP_IPV4;
+    inet_pton(AF_INET, ip, &r.dest.ipv4);
+    r.dest_port = htons(port);
+    return r;
+}
+
+static struct request
+req_v6(const char *ip, const unsigned short port) {
+    struct request r;
+    memset(&r, 0, sizeof(r));
+    r.cmd = SOCKS_CMD_CONNECT;
+    r.atyp = SOCKS_ATYP_IPV6;
+    inet_pton(AF_INET6, ip, &r.dest.ipv6);
+    r.dest_port = htons(port);
+    return r;
+}
+
 // Lee la línea `n` (desde 0) del archivo de log; devuelve false si no existe.
 static bool
 read_line(const int n, char *buf, const size_t len) {
@@ -58,8 +92,9 @@ START_TEST (test_line_format) {
     ck_assert(accesslog_init(LOG_PATH));
     const struct sockaddr_in c = client_v4();
     const struct sockaddr_in origin = addr_v4("93.184.216.34", 80);
-    accesslog_write("alice", (const struct sockaddr *) &c, ACCESSLOG_FQDN, "example.com", 80,
-                    (const struct sockaddr *) &origin, 0x00);
+    const struct request rq = req_fqdn("example.com", 80);
+    accesslog_write("alice", (const struct sockaddr *) &c, &rq,
+                    (const struct sockaddr *) &origin, SOCKS_REPLY_SUCCEEDED);
     accesslog_close();
 
     char line[512];
@@ -85,14 +120,16 @@ START_TEST (test_one_line_per_request_and_append) {
     const struct sockaddr_in c = client_v4();
     const struct sockaddr_in o4 = addr_v4("198.51.100.1", 443);
     const struct sockaddr_in6 o6 = addr_v6("2001:db8::1", 22);
+    const struct request r4 = req_v4("198.51.100.1", 443);
+    const struct request r6 = req_v6("2001:db8::1", 22);
     ck_assert(accesslog_init(LOG_PATH));
-    accesslog_write("alice", (const struct sockaddr *) &c, ACCESSLOG_IPV4, "198.51.100.1", 443,
-                    (const struct sockaddr *) &o4, 0x05);
+    accesslog_write("alice", (const struct sockaddr *) &c, &r4,
+                    (const struct sockaddr *) &o4, SOCKS_REPLY_CONNECTION_REFUSED);
     accesslog_close();
     // reabrir agrega al final, no pisa
     ck_assert(accesslog_init(LOG_PATH));
-    accesslog_write("bob", (const struct sockaddr *) &c, ACCESSLOG_IPV6, "2001:db8::1", 22,
-                    (const struct sockaddr *) &o6, 0x04);
+    accesslog_write("bob", (const struct sockaddr *) &c, &r6,
+                    (const struct sockaddr *) &o6, SOCKS_REPLY_HOST_UNREACHABLE);
     accesslog_close();
 
     char line[512];
@@ -111,9 +148,10 @@ START_TEST (test_ipv6_in_brackets) {
     remove(LOG_PATH);
     const struct sockaddr_in6 c6 = addr_v6("::1", 5000);
     const struct sockaddr_in6 o6 = addr_v6("2001:db8::1", 22);
+    const struct request rq = req_v6("2001:db8::1", 22);
     ck_assert(accesslog_init(LOG_PATH));
-    accesslog_write("alice", (const struct sockaddr *) &c6, ACCESSLOG_IPV6, "2001:db8::1", 22,
-                    (const struct sockaddr *) &o6, 0x00);
+    accesslog_write("alice", (const struct sockaddr *) &c6, &rq,
+                    (const struct sockaddr *) &o6, SOCKS_REPLY_SUCCEEDED);
     accesslog_close();
 
     char line[512];
@@ -129,10 +167,10 @@ END_TEST
 START_TEST (test_no_ip_when_name_did_not_resolve) {
     remove(LOG_PATH);
     const struct sockaddr_in c = client_v4();
+    const struct request rq = req_fqdn("no-existe.example", 80);
     ck_assert(accesslog_init(LOG_PATH));
     // REP 0x04 por getaddrinfo sin resultados: no hubo ninguna IP
-    accesslog_write("alice", (const struct sockaddr *) &c, ACCESSLOG_FQDN, "no-existe.example", 80,
-                    NULL, 0x04);
+    accesslog_write("alice", (const struct sockaddr *) &c, &rq, NULL, SOCKS_REPLY_HOST_UNREACHABLE);
     accesslog_close();
 
     char line[512];
@@ -146,8 +184,9 @@ END_TEST
 START_TEST (test_flush_writes_the_buffer) {
     remove(LOG_PATH);
     const struct sockaddr_in c = client_v4();
+    const struct request rq = req_fqdn("a.com", 1);
     ck_assert(accesslog_init(LOG_PATH));
-    accesslog_write("alice", (const struct sockaddr *) &c, ACCESSLOG_FQDN, "a.com", 1, NULL, 0x00);
+    accesslog_write("alice", (const struct sockaddr *) &c, &rq, NULL, SOCKS_REPLY_SUCCEEDED);
     accesslog_flush();  // lo que hace main una vez por vuelta del selector
 
     // el proceso sigue vivo y el archivo sigue abierto: la línea ya tiene que estar en disco
@@ -166,10 +205,12 @@ END_TEST
 START_TEST (test_anonymous_and_sanitized) {
     remove(LOG_PATH);
     const struct sockaddr_in c = client_v4();
+    const struct request ra = req_fqdn("a.com", 1);
+    const struct request rb = req_fqdn("b.com", 1);
     ck_assert(accesslog_init(LOG_PATH));
-    accesslog_write(NULL, (const struct sockaddr *) &c, ACCESSLOG_FQDN, "a.com", 1, NULL, 0x01);
+    accesslog_write(NULL, (const struct sockaddr *) &c, &ra, NULL, SOCKS_REPLY_GENERAL_FAILURE);
     // un usuario con espacio o salto de línea no puede partir la línea ni inyectar otra
-    accesslog_write("mal user\nrep=0x00", (const struct sockaddr *) &c, ACCESSLOG_FQDN, "b.com", 1, NULL, 0x01);
+    accesslog_write("mal user\nrep=0x00", (const struct sockaddr *) &c, &rb, NULL, SOCKS_REPLY_GENERAL_FAILURE);
     accesslog_close();
 
     char line[512];
@@ -232,8 +273,56 @@ END_TEST
 
 START_TEST (test_write_without_init_is_noop) {
     const struct sockaddr_in c = client_v4();
-    accesslog_write("alice", (const struct sockaddr *) &c, ACCESSLOG_FQDN, "a.com", 1, NULL, 0);
+    const struct request rq = req_fqdn("a.com", 1);
+    accesslog_write("alice", (const struct sockaddr *) &c, &rq, NULL, SOCKS_REPLY_SUCCEEDED);
     accesslog_close();  // cerrar sin abrir tampoco rompe
+}
+END_TEST
+
+START_TEST (test_empty_user_is_dash) {
+    remove(LOG_PATH);
+    const struct sockaddr_in c = client_v4();
+    const struct request rq = req_fqdn("a.com", 1);
+    ck_assert(accesslog_init(LOG_PATH));
+    // s->username de la Parte A es "" mientras no hubo auth (no NULL)
+    accesslog_write("", (const struct sockaddr *) &c, &rq, NULL, SOCKS_REPLY_GENERAL_FAILURE);
+    accesslog_close();
+
+    char line[512];
+    ck_assert(read_line(0, line, sizeof(line)));
+    ck_assert_ptr_ne(strstr(line, " user=- "), NULL);
+}
+END_TEST
+
+START_TEST (test_unknown_atyp_does_not_crash) {
+    remove(LOG_PATH);
+    const struct sockaddr_in c = client_v4();
+    struct request rq = req_fqdn("ignorado", 80);
+    rq.atyp = 0x09;  // request_error_unsupported_atyp: el parser no llegó a leer el destino
+    ck_assert(accesslog_init(LOG_PATH));
+    accesslog_write("alice", (const struct sockaddr *) &c, &rq, NULL, SOCKS_REPLY_ATYP_NOT_SUPPORTED);
+    accesslog_close();
+
+    char line[512];
+    ck_assert(read_line(0, line, sizeof(line)));
+    ck_assert_ptr_ne(strstr(line, " atyp=unknown "), NULL);
+    ck_assert_ptr_ne(strstr(line, " dest=-:0 "), NULL);
+    ck_assert_ptr_ne(strstr(line, " rep=0x08\n"), NULL);
+}
+END_TEST
+
+START_TEST (test_fqdn_is_sanitized) {
+    remove(LOG_PATH);
+    const struct sockaddr_in c = client_v4();
+    const struct request rq = req_fqdn("a b\nrep=0x00", 80);
+    ck_assert(accesslog_init(LOG_PATH));
+    accesslog_write("alice", (const struct sockaddr *) &c, &rq, NULL, SOCKS_REPLY_SUCCEEDED);
+    accesslog_close();
+
+    char line[512];
+    ck_assert(read_line(0, line, sizeof(line)));
+    ck_assert_ptr_ne(strstr(line, " dest=a_b_rep=0x00:80 "), NULL);
+    ck_assert(!read_line(1, line, sizeof(line)));
 }
 END_TEST
 
@@ -257,6 +346,9 @@ accesslog_suite(void) {
     tcase_add_test(tc, test_auth_fail_user_is_sanitized_and_bounded);
     tcase_add_test(tc, test_auth_fail_without_init_is_noop);
     tcase_add_test(tc, test_write_without_init_is_noop);
+    tcase_add_test(tc, test_empty_user_is_dash);
+    tcase_add_test(tc, test_unknown_atyp_does_not_crash);
+    tcase_add_test(tc, test_fqdn_is_sanitized);
     tcase_add_test(tc, test_init_fails_on_bad_path);
     suite_add_tcase(s, tc);
     return s;

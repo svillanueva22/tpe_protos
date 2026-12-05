@@ -29,15 +29,25 @@ SERVER_SRCS = \
     src/server/config.c    \
     src/server/accesslog.c
 
-# TODO Fase 1: agregar src/socks5/socks5nio.c cuando existan hello.h y request.h.
 SOCKS5_SRCS = \
+    src/socks5/socks5nio.c   \
+    src/socks5/hello.c       \
+    src/socks5/auth.c        \
+    src/socks5/request.c     \
+    src/socks5/resolv.c      \
+    src/socks5/connecting.c  \
+    src/socks5/copy.c        \
     src/socks5/pop3_sniffer.c
+
+MGMT_SRCS = \
+    src/mgmt/mgmt.c       \
+    src/mgmt/mgmt_parse.c
 
 UTILS_SRCS = \
     src/utils/logger.c \
     src/utils/util.c
 
-ALL_SRCS = $(LIB_SRCS) $(SERVER_SRCS) $(SOCKS5_SRCS) $(UTILS_SRCS)
+ALL_SRCS = $(LIB_SRCS) $(SERVER_SRCS) $(SOCKS5_SRCS) $(MGMT_SRCS) $(UTILS_SRCS)
 ALL_OBJS = $(patsubst src/%.c,$(BUILD)/%.o,$(ALL_SRCS))
 
 # Cliente de management: todo lo que haya en src-client/ + utils bloqueantes de clase.

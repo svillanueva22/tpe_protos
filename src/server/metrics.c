@@ -27,7 +27,7 @@ metrics_conn_close(void) {
 }
 
 void
-metrics_bytes(const metrics_dir dir, const size_t n) {
+metrics_bytes(const metrics_direction dir, const size_t n) {
     if (dir == METRICS_C2O) {
         m.bytes_c2o += n;
     } else if (dir == METRICS_O2C) {

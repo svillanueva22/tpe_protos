@@ -43,15 +43,10 @@
 #include <stdint.h>
 #include <sys/socket.h>
 
+#include "request.h"
+
 /** Archivo del access log por defecto (relativo al directorio donde se lanza el servidor). */
 #define ACCESSLOG_DEFAULT_PATH "access.log"
-
-/** Tipo de dirección del destino. Los valores coinciden con ATYP de RFC 1928 §5. */
-enum accesslog_atyp {
-    ACCESSLOG_IPV4 = 0x01,
-    ACCESSLOG_FQDN = 0x03,
-    ACCESSLOG_IPV6 = 0x04,
-};
 
 /**
  * Abre el access log: agrega al final del archivo `path` (lo crea si no existe).
@@ -91,23 +86,23 @@ void accesslog_close(void);
 /**
  * Registra un request.
  *
- * @param user       usuario autenticado, o NULL si no hubo.
- * @param client     dirección del cliente que se conectó al proxy.
- * @param atyp       tipo de dirección del destino pedido.
- * @param dest       destino como texto, SIN corchetes ni puerto: el FQDN pedido o la IP
- *                   literal. Así se loguea lo que pidió el cliente, no a qué IP resolvió.
- * @param dest_port  puerto de destino, en orden de host.
- * @param dest_ip    IP a la que se conectó el proxy (el puerto de esta estructura se
- *                   ignora). Si hubo que probar varias, la que funcionó; si fallaron todas,
- *                   la última que se intentó. NULL si no hubo ninguna (el nombre no
- *                   resolvió, o el request se rechazó antes de conectar): se loguea ip=-.
- * @param rep        código REP con el que se respondió (0x00 = éxito).
+ * @param user     usuario autenticado, o NULL / "" si no hubo.
+ * @param client   dirección del cliente que se conectó al proxy.
+ * @param req      el request parseado (decisión D4: se pasa la struct de la Parte A y el
+ *                 log saca de ahí atyp, destino y puerto). Se loguea lo que pidió el
+ *                 cliente: el FQDN o la IP literal. dest_port está en network byte order,
+ *                 como lo deja el parser. Si el ATYP no es 1, 3 ni 4 se loguea
+ *                 atyp=unknown dest=-:0.
+ * @param dest_ip  IP a la que se conectó el proxy (el puerto de esta estructura se
+ *                 ignora). Si hubo que probar varias, la que funcionó; si fallaron todas,
+ *                 la última que se intentó. NULL si no hubo ninguna (el nombre no
+ *                 resolvió, o el request se rechazó antes de conectar): se loguea ip=-.
+ * @param rep      código REP con el que se respondió (0x00 = éxito).
  *
  * Es no-op si el access log no fue inicializado con accesslog_init.
  */
 void accesslog_write(const char *user, const struct sockaddr *client,
-                     enum accesslog_atyp atyp, const char *dest,
-                     uint16_t dest_port, const struct sockaddr *dest_ip,
-                     uint8_t rep);
+                     const struct request *req, const struct sockaddr *dest_ip,
+                     enum socks_reply rep);
 
 #endif

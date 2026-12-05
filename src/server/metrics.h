@@ -17,7 +17,7 @@
 typedef enum {
     METRICS_C2O,  // bytes del cliente hacia el origen
     METRICS_O2C,  // bytes del origen hacia el cliente
-} metrics_dir;
+} metrics_direction;
 
 struct metrics_snapshot {
     uint64_t conn_total;    // conexiones SOCKS aceptadas desde que arrancó (históricas)
@@ -40,7 +40,7 @@ void metrics_conn_open(void);
 void metrics_conn_close(void);
 
 /** Se transfirieron `n` bytes en la dirección `dir`. */
-void metrics_bytes(metrics_dir dir, size_t n);
+void metrics_bytes(metrics_direction dir, size_t n);
 
 /** Se respondió al cliente con el código REP `rep` (0x00 es éxito). Si es > 0x08 se ignora. */
 void metrics_rep(uint8_t rep);

@@ -74,13 +74,39 @@ sanitize(char *dst, const size_t dstlen, const char *src) {
 }
 
 static const char *
-atyp_name(const enum accesslog_atyp atyp) {
+atyp_name(const uint8_t atyp) {
     switch (atyp) {
-        case ACCESSLOG_IPV4: return "ipv4";
-        case ACCESSLOG_FQDN: return "fqdn";
-        case ACCESSLOG_IPV6: return "ipv6";
+        case SOCKS_ATYP_IPV4:   return "ipv4";
+        case SOCKS_ATYP_DOMAIN: return "fqdn";
+        case SOCKS_ATYP_IPV6:   return "ipv6";
+        default:                return "unknown";
     }
-    return "unknown";
+}
+
+// Destino pedido como texto, sin corchetes ni puerto: el FQDN o la IP literal.
+// Si el ATYP no se conoce deja "" (el que llama lo muestra como "-").
+static void
+request_dest_text(char *dst, const size_t dstlen, const struct request *req) {
+    dst[0] = '\0';
+    switch (req->atyp) {
+        case SOCKS_ATYP_IPV4:
+            inet_ntop(AF_INET, &req->dest.ipv4, dst, (socklen_t) dstlen);
+            break;
+        case SOCKS_ATYP_IPV6:
+            inet_ntop(AF_INET6, &req->dest.ipv6, dst, (socklen_t) dstlen);
+            break;
+        case SOCKS_ATYP_DOMAIN:
+            {
+                // el parser lo deja terminado en '\0'; memchr acota por si acaso
+                // (strnlen no está en POSIX.1-2001, que es lo que pide el Makefile)
+                const char *nul = memchr(req->dest.fqdn, '\0', sizeof(req->dest.fqdn));
+                const size_t len = nul == NULL ? SOCKS_FQDN_MAX_LEN : (size_t) (nul - req->dest.fqdn);
+                sanitize_n(dst, dstlen, req->dest.fqdn, len);
+            }
+            break;
+        default:
+            break;
+    }
 }
 
 // ISO-8601 en UTC: 2026-11-26T22:42:31Z
@@ -134,10 +160,9 @@ format_client(char *dst, const size_t dstlen, const struct sockaddr *client) {
 
 void
 accesslog_write(const char *user, const struct sockaddr *client,
-                const enum accesslog_atyp atyp, const char *dest,
-                const uint16_t dest_port, const struct sockaddr *dest_ip,
-                const uint8_t rep) {
-    if (out == NULL) {
+                const struct request *req, const struct sockaddr *dest_ip,
+                const enum socks_reply rep) {
+    if (out == NULL || req == NULL) {
         return;
     }
 
@@ -154,12 +179,15 @@ accesslog_write(const char *user, const struct sockaddr *client,
     format_client(cli, sizeof(cli), client);
 
     char host[DEST_BUF];  // un FQDN de 255 bytes entra entero
-    sanitize(host, sizeof(host), dest);
-    if (host[0] == '\0') {
+    request_dest_text(host, sizeof(host), req);
+    const bool known = host[0] != '\0';
+    if (!known) {
         snprintf(host, sizeof(host), "-");
     }
+    // dest_port viene en network byte order, tal como lo deja el parser
+    const unsigned port = known ? ntohs(req->dest_port) : 0;
     char dst[DEST_BUF + 8];
-    format_hostport(dst, sizeof(dst), host, atyp == ACCESSLOG_IPV6, (unsigned) dest_port);
+    format_hostport(dst, sizeof(dst), host, req->atyp == SOCKS_ATYP_IPV6, port);
 
     char ip[INET6_ADDRSTRLEN];
     format_ip(ip, sizeof(ip), dest_ip);
@@ -167,7 +195,7 @@ accesslog_write(const char *user, const struct sockaddr *client,
     // Sin fflush acá: la línea queda en el buffer hasta accesslog_flush() (una vez por
     // vuelta del selector) o hasta que el buffer se llene. Así no hay un write() por request.
     fprintf(out, "%s event=request user=%s client=%s atyp=%s dest=%s ip=%s rep=0x%02x\n",
-            when, who, cli, atyp_name(atyp), dst, ip, (unsigned) rep);
+            when, who, cli, atyp_name(req->atyp), dst, ip, (unsigned) rep);
 }
 
 void
