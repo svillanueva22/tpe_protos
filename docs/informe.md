@@ -43,22 +43,114 @@ protocolo de management propio.
 
 ### 2.1 SOCKSv5 y autenticación RFC 1929 (Parte A)
 
-_PENDIENTE (Parte A)._ Debe cubrir: mensajes de hello, selección de método (`0x02`, `0xFF` si no
-hay método aceptable), subnegociación RFC 1929, request (`CMD`, `ATYP`, `DST.ADDR`, `DST.PORT`),
-respuesta y códigos `REP` que usa el servidor, y cómo cada parser avanza byte a byte.
+> _Borrador de C a partir del código (`src/socks5/hello.*`, `auth.*`, `request.*`): revisen,
+> corrijan y agreguen lo que les parezca (sobre todo lo que no se ve leyendo el código, como
+> decisiones de diseño que tomaron y problemas que vivieron) antes de la defensa._
+
+El handshake de una conexión tiene tres mensajes, cada uno con su propio parser incremental
+(`*_parser_init`, `*_parser_feed(byte)`, `*_is_done`, `*_error`, `*_close`), alimentado byte a
+byte por `request_consume`/`hello_consume`/`auth_consume` desde el buffer de lectura: ninguno
+asume que el mensaje llega entero de una vez.
+
+**HELLO (RFC 1928 §3).** `VER NMETHODS METHODS[NMETHODS]`. El parser llama a
+`on_authentication_method` una vez por cada método que ofrece el cliente; el servidor solo
+acepta `0x02` (usuario/contraseña, RFC 1929) y descarta el resto, incluido `0x00` (sin
+autenticación): el TP exige autenticar, así que "sin auth" nunca es aceptable aunque el cliente
+lo ofrezca. Si ningún método ofrecido es `0x02` (o `NMETHODS` es 0), la respuesta es
+`VER 0xFF` y el servidor cierra la conexión (RFC 1928 §3 pide que el cliente cierre con `0xFF`;
+acá se cierra directamente desde el servidor).
+
+**AUTH (RFC 1929).** `VER ULEN UNAME PLEN PASSWD` → `VER STATUS`. `ULEN`/`PLEN` son el largo real
+de cada campo (1 a 255; `0` es inválido y el parser lo rechaza con `auth_error_invalid_length`).
+El parser guarda el largo real (`ulen`/`plen`) además de dejar `username`/`password` terminados
+en `'\0'`, porque el RFC permite un byte `0x00` dentro del campo y un `strlen` lo recortaría ahí
+(decisión conjunta con la Parte C, D5 en `docs/decisiones-parte-c.md`): `users_check` compara con
+esos largos, no con `strlen`. Las credenciales se verifican contra la tabla de usuarios
+(`users_check`, Parte C) y se borran de memoria al cerrar el parser (`auth_parser_close`).
+Un fallo responde `STATUS ≠ 0x00` y el servidor cierra la conexión (no hay reintento).
+
+**REQUEST (RFC 1928 §4).** `VER CMD RSV ATYP DST.ADDR DST.PORT`. Soporta `ATYP` IPv4, IPv6 y
+`DOMAINNAME` (con su largo de 1 byte antes del nombre; largo `0` es inválido). Solo se acepta
+`CMD = CONNECT`; `BIND`/`UDP ASSOCIATE` responden `REP 0x07` sin intentar nada. Un `ATYP`
+desconocido responde `REP 0x08`. El mapeo completo de errores a `REP` (éxito, `ENETUNREACH`,
+`EHOSTUNREACH`, `ECONNREFUSED`, `ETIMEDOUT`, sin memoria, etc.) está en `AGENTS.md` §5.3 y lo
+aplican la Parte B (al conectar) y `socksv5_request_reply` (que además escribe el access log y
+las métricas antes de mandar la respuesta: decisión D4 de la Parte C).
+
+**Versionado y validación.** Los tres parsers rechazan `VER` distinto de `0x05` (SOCKS) o `0x01`
+(RFC 1929). Todos se prueban alimentados byte a byte en `test/hello_test.c`, `auth_test.c` y
+`request_test.c`, con mensajes válidos e inválidos.
 
 ### 2.2 Conexión al origen y relay (Parte B)
 
-_PENDIENTE (Parte B)._ Debe cubrir: resolución de nombres en un thread aparte, `connect` no
-bloqueante, reintento con la siguiente dirección, mapeo de errores a `REP`, copia en los dos
-sentidos y manejo de half-close.
+> _Borrador de C a partir del código (`src/socks5/resolv.*`, `connecting.*`, `copy.*`): revisen
+> y agreguen lo que les parezca antes de la defensa._
+
+**Resolución de nombres (`resolv.c`).** Si el `ATYP` del request es `DOMAINNAME`, `resolv_init`
+lanza un thread (`pthread_create`, detached) que corre `getaddrinfo(nombre, puerto, …)` con
+`AF_UNSPEC` (resuelve a IPv4 o IPv6, lo que haya) y, al terminar, llama a
+`selector_notify_block` para despertar al selector; la conexión queda en `REQUEST_RESOLV` con
+interés `OP_NOOP` mientras tanto. El thread solo escribe su propio resultado
+(`s->origin_resolution`) y no toca nada más compartido, como pide `AGENTS.md` §3. La conexión se
+referencia (`socks5_ref`) antes de lanzar el thread para que no se libere si el cliente se cae
+mientras se resuelve; `resolv_block_ready` la desreferencia al volver.
+
+**`connect()` no bloqueante y reintento (`connecting.c`, requerimiento 4).** Si el `ATYP` ya era
+una IP literal, `connecting_start` arma un único `addrinfo` con `getaddrinfo` numérico
+(`AI_NUMERICHOST`); si fue un FQDN, `connecting_try_next` ya tiene la lista que devolvió
+`getaddrinfo`. Por cada dirección: `socket` + `selector_fd_set_nio` (no bloqueante) + `connect`.
+Si devuelve `EINPROGRESS`, el fd de origen se registra con `OP_WRITE` y la conexión pasa a
+`REQUEST_CONNECTING`; al despertar (`connecting_write_ready`), `getsockopt(SO_ERROR)` dice si
+conectó o falló. Un fallo (de cualquier tipo: `connect()` sincrónico, error asíncrono, o el
+timeout de la Parte C vía `connecting_timeout`) cierra ese socket y prueba la siguiente dirección
+de la lista (`connecting_failed` → `connecting_try_next`); si no quedan más, se responde el `REP`
+que corresponde al último error (`errno_to_reply`: `ENETUNREACH`→`0x03`, `EHOSTUNREACH`→`0x04`,
+`ECONNREFUSED`→`0x05`, `ETIMEDOUT`→`0x06`, cualquier otro→`0x01`).
+
+**Relay en los dos sentidos (`copy.c`).** `struct copy` describe un sentido (su `fd`, el buffer
+de lectura y el de escritura, el `copy` del otro sentido y el interés combinado `duplex`);
+`copy_arrival` arma los dos (cliente→origen y origen→cliente, comparten los mismos dos buffers
+cruzados) y fija el interés inicial de cada fd. En cada lectura (`copy_read_ready`) se avanza el
+buffer propio y, si hay datos, se agrega `OP_WRITE` al interés del *otro* lado; en cada escritura
+(`copy_write_ready`) se consume el buffer y se quita `OP_WRITE` si se vació. Un `recv` que
+devuelve `0` o error (no `EAGAIN`/`EWOULDBLOCK`/`EINTR`) apaga `OP_READ` de ese lado y, si no
+queda nada para mandarle al otro, le hace `shutdown(SHUT_WR)` (half-close): el otro lado se
+entera cuando su propio `recv` también devuelve `0`. La conexión completa termina
+(`SOCKS_DONE`) cuando los dos sentidos quedan en `OP_NOOP`. Cada lectura exitosa suma a las
+métricas de bytes (`metrics_bytes`, Parte C) en el sentido que corresponde.
+
+**Dueño de la conexión.** Un `struct socks5` por conexión, de un pool de reuso de hasta 500 (el
+límite del requerimiento 1), con contador de referencias (`references`): lo referencian el fd
+del cliente, el fd de origen y, mientras corre, el thread de resolución.
 
 ### 2.3 Protocolo de management y `mgmt-client` (Parte D)
 
-_PENDIENTE (Parte D)._ El documento completo del protocolo es `docs/mgmt-rfc.txt`; acá va un
-resumen: protocolo de texto sobre TCP, un mensaje por línea, banner `MGMT 1.0`, `AUTH`, `METRICS`,
-`USERS`, `CONFIG`, `QUIT`, códigos de error, y por qué se eligió texto sobre TCP. Además, cómo
-funciona `mgmt-client` (subcomandos, códigos de salida).
+> _Borrador de C a partir del código (`src/mgmt/mgmt.c`, `mgmt_parse.c`, `src-client/`): revisen
+> y agreguen lo que les parezca (sobre todo el porqué de las decisiones de diseño) antes de la
+> defensa. El documento completo y detallado, estilo RFC, es `docs/mgmt-rfc.txt`; esto es un
+> resumen para el informe._
+
+Protocolo de texto sobre TCP, un comando por línea terminada en `\n`, atendido por el mismo
+selector que SOCKS (su propio `fd_handler`, sin bloquear). Al aceptar la conexión el servidor
+manda `MGMT 1.0\n`; el único comando válido antes de `AUTH <usuario> <password>` es el propio
+`AUTH` (comparación en tiempo constante, `ct_equal`, para no filtrar por tiempo cuál de los dos
+campos falló). Comandos post-autenticación: `METRICS` (una línea `clave=valor` por métrica,
+formato en decisión D7 de la Parte C), `USERS LIST/ADD/DEL/PASSWD`, `CONFIG GET/SET` (claves de
+la Parte C, decisión D6) y `QUIT`. Las respuestas son `OK [payload]` o, para listados,
+`OK` seguido de una línea por ítem y una línea `.` de cierre (como POP3); los errores son
+`ERR <CÓDIGO> <mensaje>`.
+
+**Parser incremental.** `mgmt_line_buffer` arma una línea byte a byte (hasta `MGMT_LINE_MAX` =
+256 bytes; una línea más larga se descarta con `ERR INVALID_ARGS`) y `mgmt_parse_command` la
+tokeniza por espacios (hasta 4 tokens). El buffer de salida de cada conexión es fijo y
+dimensionado para el peor `USERS LIST` sin truncar (decisión D9 de la Parte C); se escribe con
+`OP_WRITE` y E/S parcial, igual que el camino de datos de SOCKS.
+
+**`mgmt-client`.** Conecta (bloqueante: no es parte del camino caliente del servidor), valida el
+banner, manda `AUTH` con las credenciales de `-u`/`-p`, y traduce un único subcomando de línea de
+comandos (`metrics`, `users list/add/del/passwd`, `config get/set`) al comando de texto
+correspondiente. Distingue con el código de salida si el fallo fue de red, de autenticación, del
+servidor o de uso (`EXIT_CONN_ERROR`, `EXIT_AUTH_ERROR`, `EXIT_SERVER_ERROR`, `EXIT_USAGE_ERROR`).
 
 ### 2.4 Access log, métricas, usuarios y configuración (Parte C)
 
@@ -111,7 +203,28 @@ _PENDIENTE (Parte A)._
 
 ### Parte B
 
-_PENDIENTE (Parte B)._
+> _Borrador de C a partir de los comentarios `// FIX:` que dejó B en el código (regla 6 de
+> `AGENTS.md`: corregir algo del esqueleto de la cátedra se marca así, con el motivo). Salva,
+> agregá el resto de lo que te acuerdes (sobre todo nada quedó en comentarios: cómo decidiste
+> probar las direcciones de un FQDN en orden, timeouts del kernel al not conectar, etc.)._
+
+- **El pool de conexiones no restaba el contador al reusar una.** El esqueleto de la cátedra
+  sacaba una `struct socks5` del pool de reuso sin decrementar `pool_size`, así que el conteo de
+  libres quedaba mal y, con el tiempo, el pool se habría quedado "lleno" de forma incorrecta
+  (`src/socks5/socks5nio.c`, función `socks5_new`).
+- **La resolución de nombres (`getaddrinfo`) se liberaba tarde.** El esqueleto solo hacía
+  `freeaddrinfo` cuando la conexión salía del pool para siempre (`socksv5_pool_destroy`), no en
+  cada reuso: con el pool reusando conexiones, cada reuso perdía (leak) la resolución anterior
+  (`socks5_unref`).
+- **Un fd no registrado hacía `abort()` al intentar cerrarlo**, en vez de simplemente cerrarse.
+  Con los timeouts de la Parte C (D10) o un cierre en un momento inesperado, eso habría tirado
+  abajo el servidor entero por una sola conexión (`socksv5_done`).
+- **Se perdía el `errno` real de un `connect()` que fallaba.** Al agotarse las direcciones de un
+  FQDN, se respondía siempre `EHOSTUNREACH` (`REP 0x04`) en vez del error real
+  (`ECONNREFUSED`→`0x05`, `ETIMEDOUT`→`0x06`), porque el error se leía recién al final y para
+  entonces ya lo había pisado otra llamada. Se corrigió guardando el error en la conexión
+  (`s->origin_err`) apenas falla cada intento (`connecting.c`; fix cruzado con la Parte C, que lo
+  encontró probando los códigos `REP`).
 
 ### Parte C
 
@@ -154,12 +267,37 @@ _PENDIENTE (Parte D)._
 
 ### Parte A
 
-_PENDIENTE (Parte A)._
+> _Borrador de C a partir del código; Beltrán, agregá/corregí lo que te parezca._
+
+1. **Un solo método de autenticación.** El servidor solo acepta `0x02` (usuario/contraseña);
+   no implementa `GSSAPI` (`0x01`) ni ningún otro método de RFC 1928. Es a propósito: el
+   requerimiento 2 pide autenticar siempre, así que "sin autenticación" (`0x00`) tampoco se
+   acepta aunque el cliente lo ofrezca.
+2. **Sin reintento de credenciales.** RFC 1929 obliga a cerrar la conexión si falla la auth
+   (no es una limitación propia, lo pide el RFC), pero tampoco hay límite de intentos por IP
+   antes de eso: cada conexión nueva puede volver a probar.
+3. **Una versión no soportada cierra sin avisar.** Si `VER` no es `0x05` (hello/request) o `0x01`
+   (auth), el parser lo detecta pero el servidor corta la conexión sin mandar ninguna respuesta
+   (no hay, en ese caso, un código `REP` o `STATUS` que mandar: el formato del mensaje de error
+   depende de la versión que el cliente dice hablar, que es justo la que no se entiende).
+4. **`DOMAINNAME` tope 255 bytes**, por el campo de 1 byte de largo que define RFC 1928; no es
+   un problema en la práctica (un FQDN válido no llega a esa longitud).
 
 ### Parte B
 
-_PENDIENTE (Parte B)._ (Incluir el máximo real de conexiones simultáneas medido y la degradación
-del throughput.)
+> _Borrador de C a partir del código; Salva, agregá/corregí lo que te parezca (sobre todo el
+> máximo de conexiones medido abajo: hoy no hay ningún número todavía)._
+
+1. **Pruebas de stress sin hacer todavía.** `test/` no tiene ningún script de stress ni
+   resultados. El enunciado exige en el informe el máximo de conexiones simultáneas que soporta
+   el servidor y cómo se degrada el throughput (`docs/20262-r0.txt`, requerimiento 3): esto es
+   lo más urgente que falta de toda la Parte B.
+2. **Las direcciones de un FQDN se prueban de una en una, en el orden que da `getaddrinfo`**
+   (requerimiento 4): no hay preferencia por IPv6 ni se intentan en paralelo (sin "Happy
+   Eyeballs"), así que si la primera dirección tarda en fallar, se nota.
+3. **Un `connect()` con una IP literal no pasa por el thread de resolución**: usa `getaddrinfo`
+   con `AI_NUMERICHOST` en el mismo thread del selector. Es sincrónico, pero solo formatea la
+   dirección (no resuelve nada por red), así que no bloquea de verdad.
 
 ### Parte C
 
@@ -202,7 +340,20 @@ del throughput.)
 
 ### Parte D
 
-_PENDIENTE (Parte D)._
+> _Borrador de C a partir del código; Manu, agregá/corregí lo que te parezca._
+
+1. **Sin argumentos con espacios.** El protocolo tokeniza por un único espacio y no soporta
+   comillas ni escape (`docs/mgmt-rfc.txt` §3, decisión del grupo): un usuario o contraseña con
+   un espacio adentro (que `users.c`, Parte C, sí permite si se dio de alta con `-u`) no se puede
+   pasar por `USERS ADD`/`PASSWD` desde `mgmt-client`.
+2. **Una línea de comando tiene un tope de 256 bytes en total** (`MGMT_LINE_MAX`), no por campo:
+   un `USERS ADD <usuario> <contraseña>` con los dos campos cerca del máximo individual de 255
+   bytes (`USERS_CRED_MAX`, Parte C) no entra en una sola línea y se rechaza con
+   `ERR INVALID_ARGS línea demasiado larga`, aunque cada campo por separado sería válido.
+3. **Sin contrapresión en la escritura** (ver el punto 11 de la Parte C arriba): un cliente que
+   no lee sus respuestas puede hacer que se trunque la salida de su propia conexión.
+4. **`mgmt-client` no reintenta la conexión** ni tiene modo interactivo: cada invocación hace un
+   subcomando y cierra.
 
 ---
 
@@ -210,11 +361,24 @@ _PENDIENTE (Parte D)._
 
 ### Parte A
 
-_PENDIENTE (Parte A)._
+> _Borrador de C; Beltrán, agregá/corregí lo que te parezca._
+
+- **Soportar `GSSAPI` (RFC 1961)** u otros métodos de autenticación además de usuario/contraseña.
+- **Responder con un código de error en vez de cerrar en silencio** ante una versión no
+  soportada, si se define un formato de error "genérico" independiente de la versión.
+- **Límite de intentos de autenticación por IP**, para que la Parte C no tenga que absorber en
+  el access log un volumen ilimitado de `event=auth_fail` (ver punto 4 de la Parte C).
 
 ### Parte B
 
-_PENDIENTE (Parte B)._
+> _Borrador de C; Salva, agregá/corregí lo que te parezca._
+
+- **Resolver y probar direcciones en paralelo** ("Happy Eyeballs", RFC 8305) en vez de agotar
+  una por una.
+- **`BIND` y `UDP ASSOCIATE`** (hoy responden `REP 0x07`, no soportados): quedan fuera del
+  alcance de este TP pero son la extensión más directa del protocolo.
+- **Timeout propio para la resolución de nombres** (`REQUEST_RESOLV`), hoy acotado solo por el
+  resolver de libc (ver punto 10 de las limitaciones de la Parte C).
 
 ### Parte C
 
@@ -235,7 +399,16 @@ _PENDIENTE (Parte B)._
 
 ### Parte D
 
-_PENDIENTE (Parte D)._
+> _Borrador de C; Manu, agregá/corregí lo que te parezca._
+
+- **Cifrado del canal** (TLS), para no mandar las credenciales del administrador en texto
+  plano (ver la sección de seguridad de `docs/mgmt-rfc.txt`).
+- **Comillas o escape para argumentos con espacios** en `USERS ADD`/`PASSWD` (ver limitación 1
+  arriba), si se necesitan usuarios con espacios desde `mgmt-client`.
+- **Modo interactivo o un REPL** en `mgmt-client`, para no reconectar y re-autenticar en cada
+  comando.
+- **Suscripción a eventos** (por ejemplo, notificar sin que el cliente tenga que hacer polling
+  cuando cambia una métrica o se rechaza una autenticación).
 
 ---
 
@@ -249,13 +422,38 @@ _PENDIENTE (Parte C; se escribe al final, cuando todas las demás secciones est�
 
 ### Parte A
 
-_PENDIENTE (Parte A)._ (Tests unitarios de los parsers alimentados de a 1 byte, mensajes
-inválidos.)
+> _Borrador de C a partir de los tests existentes; Beltrán, agregá el detalle de cómo probaste
+> mensajes partidos de a 1 byte con un cliente real (`AGENTS.md` §9), si lo hiciste aparte de
+> los unitarios._
+
+`test/hello_test.c` (6 casos), `test/auth_test.c` (8) y `test/request_test.c` (12) prueban cada
+parser con Check: mensaje válido alimentado de a 1 byte, `NMETHODS`/`ULEN`/`PLEN` en los bordes
+(0, máximo), versión no soportada, `ATYP` no soportado, `FQDN` vacío o en el largo máximo (255),
+bytes de más que quedan para el siguiente mensaje, y el `marshall` de cada respuesta. Corren con
+`make test`.
 
 ### Parte B
 
-_PENDIENTE (Parte B)._ (Casos de conexión: IPv4, IPv6, FQDN, FQDN con una IP muerta, `REP 0x05`;
-pruebas de stress con 500 clientes, sin ASan, con tablas o gráficos.)
+> _Borrador de C; Salva, agregá/completá los casos de conexión y, sobre todo, el resultado de
+> las pruebas de stress — hoy no hay nada en `test/` todavía (ver limitación 1 de la Parte B,
+> arriba): es lo más urgente de toda la Parte B._
+
+Casos de conexión a probar manualmente (`AGENTS.md` §9), con el servidor corriendo:
+
+```sh
+curl -v --socks5-hostname user:pass@127.0.0.1:1080 http://example.com/            # FQDN → IPv4/IPv6
+curl -v --socks5 user:pass@127.0.0.1:1080 http://[::1]:8000/                     # IPv6
+curl -v --socks5-hostname user:pass@127.0.0.1:1080 http://localhost:9/           # nadie escucha: REP 0x05
+```
+
+Y, con un `/etc/hosts` que mapee un nombre a una IP muerta y otra viva (o un dominio con AAAA
+inalcanzable), confirmar que el servidor prueba la siguiente dirección (requerimiento 4) en vez
+de fallar con la primera.
+
+**Pendiente: pruebas de stress.** Máximo de conexiones simultáneas que soporta el servidor y
+cómo se degrada el throughput a medida que crecen, compilado sin ASan (`AGENTS.md` §9,
+obligatorio para el informe). Guardar el script en `test/` y los resultados (tablas o gráficos)
+acá.
 
 ### Parte C
 
@@ -303,7 +501,38 @@ servidor POP3 real: depende de que la Parte B cablee el sniffer en `COPY`._
 
 ### Parte D
 
-_PENDIENTE (Parte D)._ (Ejemplos de sesión de management y de uso de `mgmt-client`.)
+> _Borrador de C (la sesión de ejemplo es la de `docs/mgmt-rfc.txt` §8, que ya escribieron
+> entre todos). Manu, agregá tests o ejemplos propios del parser/`mgmt-client` si tenés._
+
+Sesión de ejemplo a mano, con `nc 127.0.0.1 8080` (o cualquier cliente de texto):
+
+```
+S: MGMT 1.0
+C: AUTH admin secreto123
+S: OK
+C: METRICS
+S: OK
+S: conexiones_historicas=42
+S: conexiones_concurrentes=3
+...
+S: .
+C: USERS ADD pepe 1234
+S: OK
+C: QUIT
+S: OK
+```
+
+Con `mgmt-client` (equivalente, sin tener que escribir el protocolo a mano):
+
+```sh
+./mgmt-client -u admin -p secreto123 metrics
+./mgmt-client -u admin -p secreto123 users add pepe 1234
+```
+
+`test/mgmt_parse_test.c` prueba el parser de línea y el tokenizador alimentados de a 1 byte y
+con líneas inválidas (vacía, más larga que `MGMT_LINE_MAX`, más argumentos que `MGMT_MAX_ARGS`).
+`test/mgmt_smoke.sh` (compartido con la Parte C, ver sección 7 arriba) ejercita el protocolo
+completo contra un `socks5d` real.
 
 ---
 
@@ -444,7 +673,24 @@ grep -v 'rep=0x00' access.log            # requests que fallaron
 
 ### Parte D
 
-_PENDIENTE (Parte D)._ (Sesión de ejemplo a mano con `nc 127.0.0.1 8080`.)
+> _Borrador de C; Manu, agregá lo que te parezca (la sesión de ejemplo del protocolo ya está
+> en la sección 7)._
+
+Además de lo que ya administra la Parte C (usuarios, timeouts), por management también se
+activa o desactiva el sniffer POP3 y se cambia el nivel del log de depuración:
+
+```sh
+./mgmt-client -u admin -p admin config get sniffer
+./mgmt-client -u admin -p admin config set sniffer off      # requerimiento 9: toggle en runtime
+./mgmt-client -u admin -p admin config set log_level DEBUG  # más detalle en stderr
+```
+
+Un `CONFIG SET` con una clave inexistente o un valor fuera de rango no cambia nada y lo dice:
+
+```sh
+$ ./mgmt-client -u admin -p admin config set idle_timeout -5
+error del servidor: INVALID_ARGS valor invalido para esa clave
+```
 
 ---
 
@@ -467,15 +713,81 @@ main → parse_args → config/users/metrics/mgmt/accesslog init
 
 ### 11.2 Arquitectura no bloqueante, máquina de estados y parsers (Partes A y B)
 
-_PENDIENTE (Partes A y B)._ Debe incluir: la máquina de estados de una conexión SOCKS
-(`HELLO_READ → … → COPY → DONE`, y `ERROR`), el pool de `struct socks5` con contador de
-referencias, los parsers incrementales, el `COPY` con half-close y la interacción con el thread
-de `getaddrinfo`.
+> _Borrador de C a partir del código; Beltrán y Salva, agreguen/corrijan lo que les parezca
+> (sobre todo las decisiones que tomaron que no se ven leyendo el código solo)._
+
+**Máquina de estados.** Cada conexión SOCKS es un `struct socks5` (ver 11.4) más una
+`state_machine` (`src/lib/stm.c`, de la cátedra) atada a una tabla fija de estados
+(`client_statbl` en `socks5nio.c`):
+
+```
+HELLO_READ → HELLO_WRITE → AUTH_READ → AUTH_WRITE → REQUEST_READ
+   → [REQUEST_RESOLV (si el ATYP es FQDN) →] REQUEST_CONNECTING → REQUEST_WRITE
+   → COPY → SOCKS_DONE
+cualquiera → SOCKS_ERROR
+```
+
+Cada estado define solo los callbacks que necesita: `on_arrival` (inicializa su parser e
+intereses), `on_read_ready`/`on_write_ready` (I/O parcial: lee o escribe lo que haya y vuelve al
+selector, nunca hace un loop hasta completar el mensaje) y `on_departure` (libera lo propio,
+por ejemplo `auth_read_close` borra la contraseña de memoria). Los tres callbacks de los
+handlers del fd (`socksv5_read`/`write`/`block`) delegan en `stm_handler_read`/`write`/`block`,
+que llaman al callback del estado actual y devuelven el próximo estado; si ese estado es
+`SOCKS_DONE` o `SOCKS_ERROR`, `socksv5_done` desregistra los dos fds (cliente y origen) del
+selector.
+
+**`struct socks5` y su pool.** Una única alocación por conexión, de un pool de reuso de hasta
+500 (requerimiento 1), con contador de referencias (`references`): la referencian el fd
+cliente, el fd de origen (mientras existe) y, durante `REQUEST_RESOLV`, el thread de
+resolución (para que la conexión no se libere si el cliente se cae mientras se resuelve el
+nombre). `socks5_unref` solo libera o devuelve al pool cuando las referencias llegan a 0.
+
+**Parsers incrementales.** `hello_parser`, `auth_parser` y `request_parser` son tablas de
+estados chicas (un `enum` + un `feed(byte)`), sin buffering propio más allá de lo que necesitan
+para armar un campo (usuario, contraseña, FQDN): el buffer de E/S es el mismo
+`read_buffer`/`write_buffer` del `struct socks5`. `*_consume` los alimenta byte a byte desde ese
+buffer hasta terminar el mensaje o vaciarlo, así que un mensaje partido en cualquier punto (un
+`recv` que trae medio byte de `NMETHODS`, por ejemplo) se sigue procesando bien en la próxima
+vuelta.
+
+**Resolución y `connect` no bloqueante.** `REQUEST_RESOLV` delega en un thread aparte
+(`resolv.c`, Parte B) que corre `getaddrinfo` y notifica al selector con
+`selector_notify_block` al terminar; el thread no toca estado compartido salvo el resultado de
+la resolución, como exige `AGENTS.md` §3. `REQUEST_CONNECTING` prueba una dirección por vez con
+`connect()` no bloqueante; si falla, prueba la siguiente (requerimiento 4) hasta responder con
+el `REP` que corresponde al último error.
+
+**`COPY` y half-close.** Dos `struct copy` (uno por sentido) comparten los dos buffers del
+`struct socks5`, cruzados: lo que lee del cliente es lo que se le escribe al origen, y
+viceversa. El interés de cada fd (`OP_READ`/`OP_WRITE`) se recalcula en cada evento según haya
+espacio para leer o datos pendientes para escribir. Un lado que manda EOF (`recv` devuelve 0)
+le hace `shutdown(SHUT_WR)` al otro en cuanto termina de vaciarle lo que le quedaba pendiente
+(half-close); la conexión se da por terminada cuando los dos sentidos quedan sin nada que leer
+ni escribir.
 
 ### 11.3 Protocolo de management (Parte D)
 
-_PENDIENTE (Parte D)._ Diseño del servidor de management en el mismo selector (parser incremental,
-buffers de salida, escrituras parciales) y del cliente.
+> _Borrador de C a partir del código; Manu, agregá/corregí lo que te parezca (sobre todo por
+> qué se eligió texto sobre binario y TCP sobre UDP, que fue una decisión del grupo)._
+
+El servidor de management corre **en el mismo selector** que SOCKS: su propio `fd_handler`
+(`mgmt_read`/`mgmt_write`/`mgmt_close`) se registra sobre el socket pasivo de management igual
+que el de SOCKS sobre el suyo, así que un comando de management nunca compite con el tráfico
+SOCKS por un thread aparte ni lo bloquea. Cada conexión es un `struct mgmt_conn` (sin pool de
+reuso: son pocas y de vida corta) con un buffer de entrada incremental (`mgmt_line_buffer`,
+línea a línea, byte a byte) y un buffer de salida de tamaño fijo, dimensionado para el peor
+`USERS LIST` (decisión D9 de la Parte C) y escrito con `OP_WRITE`/E/S parcial como el resto del
+servidor. `mgmt_dispatch` tokeniza la línea (`mgmt_parse_command`) y compara el primer token
+contra cada comando conocido (`strcasecmp`): no hace falta una grámatica más general para un
+protocolo de 6 comandos. Antes de `AUTH`, el único comando válido es el propio `AUTH`, y la
+comparación de credenciales es en tiempo constante para no filtrar por tiempo cuál de los dos
+campos (usuario o contraseña) fue el que falló.
+
+`mgmt-client` (`src-client/`) es, a propósito, mucho más simple que el servidor: conecta de
+forma bloqueante (no es un camino caliente, es una herramienta de línea de comandos que hace
+una sola cosa por invocación), manda `AUTH` con lo que vino por `-u`/`-p`, traduce el
+subcomando elegido a un único comando del protocolo y lee la respuesta (sabe de antemano, según
+qué subcomando mandó, si tiene que esperar un listado multilínea o una sola línea).
 
 ### 11.4 Estado del servidor, logs y timeouts (Parte C)
 
