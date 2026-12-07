@@ -20,18 +20,9 @@
 #define MGMT_ADMIN_MAX 64
 #define MAX_STUB_USERS 16
 
-/* ---------------------------------------------------------------------
- * Credenciales del admin, cargadas por mgmt_init().
- * --------------------------------------------------------------------- */
 static char g_admin_user[MGMT_ADMIN_MAX];
 static char g_admin_pass[MGMT_ADMIN_MAX];
 
-/* ---------------------------------------------------------------------
- * STUBS locales (usuarios de SOCKS, metricas, config). Reemplazar por
- * users.h / metrics.h / config.h reales de la Parte C cuando existan;
- * las firmas siguen la tabla de contratos del plan, asi que el cambio
- * deberia ser solo el #include + borrar este bloque.
- * --------------------------------------------------------------------- */
 struct stub_user { char name[32]; char pass[32]; int used; };
 static struct stub_user g_users[MAX_STUB_USERS];
 
@@ -73,10 +64,6 @@ static void users_list(char *out, size_t outcap) {
     }
 }
 
-static struct {
-    unsigned long historicas, concurrentes, bytes_totales, fallos_auth;
-} g_metrics;
-
 static void metrics_get(char *out, size_t outcap) {
     snprintf(out, outcap,
         "conexiones_historicas=0\nconexiones_concurrentes=0\nbytes_totales=0\nfallos_auth=0\n");
@@ -91,7 +78,6 @@ static int config_set(const char *key, const char *value) {
     (void) key; (void) value;
     return 0;
 }
-/* --------------------------------------------------------------------- */
 
 struct mgmt_conn {
     int                     authenticated;
@@ -164,7 +150,6 @@ mgmt_dispatch(struct mgmt_conn *c, char *line) {
                 c->authenticated = 1;
                 mgmt_queue_line(c, "OK");
             } else {
-                g_metrics.fallos_auth++;
                 mgmt_queue_line(c, "ERR BAD_AUTH credenciales invalidas");
             }
         } else {
@@ -225,7 +210,7 @@ mgmt_dispatch(struct mgmt_conn *c, char *line) {
 
 static void
 mgmt_conn_shutdown(struct selector_key *key) {
-    selector_unregister_fd(key->s, key->fd); /* dispara mgmt_close */
+    selector_unregister_fd(key->s, key->fd);
 }
 
 static void
@@ -237,8 +222,6 @@ mgmt_read(struct selector_key *key) {
         mgmt_conn_shutdown(key);
         return;
     }
-    g_metrics.bytes_totales += (unsigned long) n;
-
     char line[MGMT_LINE_MAX];
     for (ssize_t i = 0; i < n; i++) {
         int r = mgmt_line_feed(&c->in_lb, (char) chunk[i], line, sizeof(line));
@@ -278,7 +261,6 @@ mgmt_write(struct selector_key *key) {
 static void
 mgmt_close(struct selector_key *key) {
     close(key->fd);
-    if (g_metrics.concurrentes > 0) g_metrics.concurrentes--;
     free(ATTACHMENT(key));
 }
 
@@ -314,8 +296,6 @@ mgmt_passive_accept(struct selector_key *key) {
         sockaddr_to_human(addrbuf, sizeof(addrbuf), (struct sockaddr *) &client_addr));
 
     mgmt_queue_line(c, "MGMT 1.0");
-    g_metrics.historicas++;
-    g_metrics.concurrentes++;
 
     if (SELECTOR_SUCCESS != selector_register(key->s, client, &mgmt_handler, OP_WRITE, c)) {
         LOG(ERROR, "mgmt: no se pudo registrar la conexion en el selector");
@@ -327,7 +307,6 @@ mgmt_passive_accept(struct selector_key *key) {
 
 void
 mgmt_pool_destroy(void) {
-    /* no hay pool de reuso en esta implementacion; ver mgmt.h */
 }
 
 void
