@@ -529,7 +529,17 @@ static void
 socksv5_write(struct selector_key *key) {
     struct state_machine *stm   = &ATTACHMENT(key)->stm;
     ATTACHMENT(key)->last_activity = socks5_now();  // cuenta como actividad (idle_timeout, D10)
-    const enum socks_v5state st = stm_handler_write(stm, key);
+    enum socks_v5state st = stm_handler_write(stm, key);
+
+    // FIX: si HELLO+AUTH (o AUTH+REQUEST) llegaron pegados en el mismo
+    // segmento TCP, el siguiente mensaje ya está en read_buffer cuando
+    // terminamos de escribir la respuesta anterior. Sin este loop quedaba
+    // sin procesar hasta el próximo aviso del selector (porteado de main,
+    // commit 0f98331, "Fix: socksv5_write").
+    while((AUTH_READ == st || REQUEST_READ == st)
+          && buffer_can_read(&ATTACHMENT(key)->read_buffer)) {
+        st = stm_handler_read(stm, key);
+    }
 
     if(SOCKS_ERROR == st || SOCKS_DONE == st) {
         socksv5_done(key);
