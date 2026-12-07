@@ -6,9 +6,8 @@ Servidor proxy **SOCKSv5** ([RFC 1928]) en C11, single-thread, con I/O no bloque
 multiplexada (`select`), autenticación usuario/contraseña ([RFC 1929]), `CONNECT` a IPv4,
 IPv6 y nombres de dominio, un protocolo propio de monitoreo/configuración y su cliente.
 
-> **Estado:** el servidor SOCKS, el management, las métricas, el access log y los timeouts
-> están implementados. El sniffer de credenciales POP3 (2ª entrega) todavía es un stub:
-> `-N` y `CONFIG SET sniffer` existen, pero no capturan nada.
+> **Estado:** el servidor SOCKS, el management, las métricas, el access log, los timeouts
+> y el sniffer de credenciales POP3 (requerimiento de la 2ª entrega) están implementados.
 
 ## Dónde está cada cosa
 
@@ -20,7 +19,7 @@ IPv6 y nombres de dominio, un protocolo propio de monitoreo/configuración y su 
 | Reparto de la Fase 0 | `docs/fase0-reparto.md` |
 | Protocolo de management (documento estilo RFC) | `docs/mgmt-rfc.txt` |
 | Decisiones de diseño de la Parte C (access log, métricas, config, timeouts, …) | `docs/decisiones-parte-c.md` |
-| Informe | _pendiente (se agrega en la entrega)_ |
+| Informe | `docs/informe.md` |
 | Código de la cátedra (selector, buffer, parser, stm, …) | `src/lib/` |
 | Utilidades de clase (logger, sockets bloqueantes del cliente) | `src/utils/` |
 | Servidor `socks5d` | `src/server/` (main, args, config, métricas, access log, usuarios), `src/socks5/` (máquina de estados de cada conexión), `src/mgmt/` (protocolo de management) |
@@ -114,8 +113,8 @@ administrador por defecto el servidor avisa en el log de arranque que conviene c
 | `-v` | imprime la versión y termina | |
 | `-L <addr>` | dirección del servidor de management | `127.0.0.1` |
 | `-P <port>` | puerto del servidor de management | `8080` |
-| `-u <usuario>` | usuario administrador (requerido) | |
-| `-p <password>` | password del administrador (requerida) | |
+| `-u <usuario>` | usuario administrador para autenticación management (requerido) | |
+| `-p <password>` | contraseña del administrador (requerida) | |
 
 Subcomandos: `metrics`, `users list`, `users add <u> <p>`, `users del <u>`,
 `users passwd <u> <p>`, `config get <clave>`, `config set <clave> <valor>`.
