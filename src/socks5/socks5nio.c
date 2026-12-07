@@ -483,8 +483,13 @@ socksv5_read(struct selector_key *key) {
 
 static void
 socksv5_write(struct selector_key *key) {
-    struct state_machine *stm   = &ATTACHMENT(key)->stm;
-    const enum socks_v5state st = stm_handler_write(stm, key);
+    struct state_machine *stm = &ATTACHMENT(key)->stm;
+    enum socks_v5state st = stm_handler_write(stm, key);
+
+    while((AUTH_READ == st || REQUEST_READ == st)
+          && buffer_can_read(&ATTACHMENT(key)->read_buffer)) {
+        st = stm_handler_read(stm, key);
+    }
 
     if(SOCKS_ERROR == st || SOCKS_DONE == st) {
         socksv5_done(key);
