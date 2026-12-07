@@ -79,8 +79,7 @@ static struct {
 
 static void metrics_get(char *out, size_t outcap) {
     snprintf(out, outcap,
-        "conexiones_historicas=%lu\nconexiones_concurrentes=%lu\nbytes_totales=%lu\nfallos_auth=%lu\n",
-        g_metrics.historicas, g_metrics.concurrentes, g_metrics.bytes_totales, g_metrics.fallos_auth);
+        "conexiones_historicas=0\nconexiones_concurrentes=0\nbytes_totales=0\nfallos_auth=0\n");
 }
 
 static int config_get(const char *key, char *out, size_t outcap) {
