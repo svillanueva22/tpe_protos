@@ -5,8 +5,6 @@ Trabajo Práctico Especial de **Protocolos de Comunicación 2026/2** (ITBA).
 Servidor proxy **SOCKSv5** ([RFC 1928]) en C11, single-thread, con I/O no bloqueante
 multiplexada, más un protocolo propio de monitoreo/configuración y su cliente.
 
-> **Estado:** Fase 0 (base que compila). Todavía no hay SOCKS: `socks5d` solo escucha y
-> acepta conexiones. Ver `docs/plan-tp.md` para el plan completo.
 
 ## Dónde está cada cosa
 
@@ -20,8 +18,8 @@ multiplexada, más un protocolo propio de monitoreo/configuración y su cliente.
 | Utilidades de clase (logger, sockets bloqueantes del cliente) | `src/utils/` |
 | Servidor `socks5d` | `src/server/`, `src/socks5/`, `src/mgmt/` |
 | Cliente `mgmt-client` | `src-client/` |
-| Informe | _pendiente (se agrega en la entrega)_ |
-| Protocolo de management (documento estilo RFC) | _pendiente (se agrega en `docs/`)_ |
+| Informe | `docs/informe.md` |
+| Protocolo de management (documento estilo RFC) | `docs/rfc-monitoreo.txt` |
 
 ## Dependencias
 
@@ -95,6 +93,8 @@ curl -v --socks5-hostname usuario:clave@127.0.0.1:1080 http://example.com/
 | `-v` | imprime la versión y termina | |
 | `-L <addr>` | dirección del servidor de management | `127.0.0.1` |
 | `-P <port>` | puerto del servidor de management | `8080` |
+| `-u <usuario>` | usuario administrador para autenticación management (requerido) | |
+| `-p <password>` | contraseña del administrador (requerido) | |
 
 Si cambian las opciones, actualizar esta tabla y la de `AGENTS.md` §7.
 
