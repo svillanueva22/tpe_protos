@@ -125,7 +125,7 @@ main(const int argc, char **argv)
     }
 
     char cmd[LINE_BUF];
-    char errbuf[LINE_BUF];
+    char errbuf[LINE_BUF + 64];  /* una linea del servidor + el prefijo de read_response */
 
     snprintf(cmd, sizeof(cmd), "AUTH %s %s", args.admin_user, args.admin_pass);
     if (send_line(sock, cmd) < 0) {
