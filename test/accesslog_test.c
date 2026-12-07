@@ -371,6 +371,86 @@ START_TEST (test_init_fails_on_bad_path) {
 }
 END_TEST
 
+// Usuario único por evento, para reconocer cada línea en las recientes.
+static void
+log_auth_fail_n(const unsigned i) {
+    const struct sockaddr_in c = client_v4();
+    char user[16];
+    snprintf(user, sizeof(user), "u%u", i);
+    accesslog_auth_fail((const struct sockaddr *) &c, user, strlen(user));
+}
+
+START_TEST (test_recent_keeps_order) {
+    remove(LOG_PATH);
+    ck_assert(accesslog_init(LOG_PATH));
+    ck_assert_uint_eq(accesslog_recent_count(), 0);
+    ck_assert_ptr_eq(accesslog_recent_at(0), NULL);
+
+    for (unsigned i = 0; i < 3; i++) {
+        log_auth_fail_n(i);
+    }
+    ck_assert_uint_eq(accesslog_recent_count(), 3);
+    // de la más vieja a la más nueva, iguales a las del archivo (sin '\n')
+    ck_assert_ptr_ne(strstr(accesslog_recent_at(0), " user=u0 "), NULL);
+    ck_assert_ptr_ne(strstr(accesslog_recent_at(2), " user=u2 "), NULL);
+    ck_assert_ptr_eq(strchr(accesslog_recent_at(2), '\n'), NULL);
+    ck_assert_ptr_eq(accesslog_recent_at(3), NULL);
+    accesslog_close();
+
+    char line[512];
+    ck_assert(read_line(1, line, sizeof(line)));
+    ck_assert_int_eq(strncmp(line, accesslog_recent_at(1), strlen(accesslog_recent_at(1))), 0);
+}
+END_TEST
+
+START_TEST (test_recent_wraps_around) {
+    remove(LOG_PATH);
+    ck_assert(accesslog_init(LOG_PATH));
+    const unsigned total = ACCESSLOG_RING_LINES + 5;
+    for (unsigned i = 0; i < total; i++) {
+        log_auth_fail_n(i);
+    }
+    // quedan solo las últimas ACCESSLOG_RING_LINES: de u5 a u68
+    ck_assert_uint_eq(accesslog_recent_count(), ACCESSLOG_RING_LINES);
+    char want[32];
+    snprintf(want, sizeof(want), " user=u%u ", total - ACCESSLOG_RING_LINES);
+    ck_assert_ptr_ne(strstr(accesslog_recent_at(0), want), NULL);
+    snprintf(want, sizeof(want), " user=u%u ", total - 1);
+    ck_assert_ptr_ne(strstr(accesslog_recent_at(ACCESSLOG_RING_LINES - 1), want), NULL);
+    accesslog_close();
+
+    // reabrir el log vacía las recientes
+    ck_assert(accesslog_init(LOG_PATH));
+    ck_assert_uint_eq(accesslog_recent_count(), 0);
+    accesslog_close();
+}
+END_TEST
+
+START_TEST (test_recent_truncates_long_lines) {
+    remove(LOG_PATH);
+    ck_assert(accesslog_init(LOG_PATH));
+    // pop3_capture con campos largos: la línea pasa los ACCESSLOG_LINE_MAX bytes
+    char user[300];
+    memset(user, 'x', sizeof(user) - 1);
+    user[sizeof(user) - 1] = '\0';
+    char pass[300];
+    memset(pass, 'y', sizeof(pass) - 1);
+    pass[sizeof(pass) - 1] = '\0';
+    accesslog_pop3_capture(user, "mail.example.com", 110, user, pass);
+
+    const char *r = accesslog_recent_at(0);
+    ck_assert_ptr_ne(r, NULL);
+    ck_assert_uint_eq(strlen(r), ACCESSLOG_LINE_MAX - 1);
+    ck_assert_str_eq(r + ACCESSLOG_LINE_MAX - 4, "...");
+    accesslog_close();
+
+    // en el archivo la línea va entera
+    char line[2048];
+    ck_assert(read_line(0, line, sizeof(line)));
+    ck_assert_uint_gt(strlen(line), ACCESSLOG_LINE_MAX);
+}
+END_TEST
+
 static Suite *
 accesslog_suite(void) {
     Suite *s = suite_create("accesslog");
@@ -393,6 +473,9 @@ accesslog_suite(void) {
     tcase_add_test(tc, test_pop3_capture_defaults_and_sanitizes);
     tcase_add_test(tc, test_pop3_capture_without_init_is_noop);
     tcase_add_test(tc, test_init_fails_on_bad_path);
+    tcase_add_test(tc, test_recent_keeps_order);
+    tcase_add_test(tc, test_recent_wraps_around);
+    tcase_add_test(tc, test_recent_truncates_long_lines);
     suite_add_tcase(s, tc);
     return s;
 }

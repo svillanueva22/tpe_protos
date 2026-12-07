@@ -50,6 +50,11 @@
 /** Archivo del access log por defecto (relativo al directorio donde se lanza el servidor). */
 #define ACCESSLOG_DEFAULT_PATH "access.log"
 
+/** Cuántas líneas recientes se guardan en memoria para el comando ACCESSLOG de management. */
+#define ACCESSLOG_RING_LINES 64
+/** Largo máximo (con '\0') de cada línea en memoria; en el archivo van siempre enteras. */
+#define ACCESSLOG_LINE_MAX   512
+
 /**
  * Abre el access log: agrega al final del archivo `path` (lo crea si no existe).
  * `path == NULL` escribe en stdout, pensado solo para desarrollo y tests (ver el
@@ -126,5 +131,16 @@ void accesslog_write(const char *user, const struct sockaddr *client,
  */
 void accesslog_pop3_capture(const char *proxy_user, const char *dest, uint16_t dest_port,
                             const char *pop3_user, const char *pop3_pass);
+
+/**
+ * Últimas líneas del log (todos los eventos), para el comando ACCESSLOG de management.
+ * Se guardan en memoria las últimas ACCESSLOG_RING_LINES, sin '\n'; una línea más larga
+ * que ACCESSLOG_LINE_MAX - 1 se guarda truncada y terminada en "...". accesslog_init
+ * las vacía. Son volátiles: el registro completo es el archivo.
+ */
+size_t accesslog_recent_count(void);
+
+/** Línea `i` de las recientes, de la más vieja (0) a la más nueva; NULL si no existe. */
+const char *accesslog_recent_at(size_t i);
 
 #endif

@@ -14,13 +14,57 @@
 // Buffer de stdio del archivo: las líneas se juntan acá y se vuelcan en accesslog_flush().
 #define FILE_BUF_SIZE (16 * 1024)
 
+// Línea completa antes de ir al archivo: entra el peor caso (pop3_capture con 4 campos de 255).
+#define LINE_BUF 2048
+
 static FILE *out = NULL;
 static bool  owns_file = false;  // true si hay que fclose() (no es stdout)
 static char  file_buf[FILE_BUF_SIZE];
 
+// Últimas líneas en memoria para el comando ACCESSLOG de management. Arreglo circular:
+// ring_next es dónde va la próxima y ring_count cuántas hay (hasta ACCESSLOG_RING_LINES).
+static char   ring[ACCESSLOG_RING_LINES][ACCESSLOG_LINE_MAX];
+static size_t ring_next  = 0;
+static size_t ring_count = 0;
+
+// Toda línea del log pasa por acá: va al buffer del archivo y a las últimas en memoria.
+// `line` va sin '\n'. En memoria se trunca a ACCESSLOG_LINE_MAX - 1 terminando en "...".
+static void
+emit(const char *line) {
+    fprintf(out, "%s\n", line);
+
+    char *slot = ring[ring_next];
+    const size_t len = strlen(line);
+    if (len < ACCESSLOG_LINE_MAX) {
+        memcpy(slot, line, len + 1);
+    } else {
+        memcpy(slot, line, ACCESSLOG_LINE_MAX - 4);
+        memcpy(slot + ACCESSLOG_LINE_MAX - 4, "...", 4);
+    }
+    ring_next = (ring_next + 1) % ACCESSLOG_RING_LINES;
+    if (ring_count < ACCESSLOG_RING_LINES) {
+        ring_count++;
+    }
+}
+
+size_t
+accesslog_recent_count(void) {
+    return ring_count;
+}
+
+const char *
+accesslog_recent_at(const size_t i) {
+    if (i >= ring_count) {
+        return NULL;
+    }
+    // la más vieja está ring_count lugares antes de ring_next
+    return ring[(ring_next + ACCESSLOG_RING_LINES - ring_count + i) % ACCESSLOG_RING_LINES];
+}
+
 bool
 accesslog_init(const char *path) {
     accesslog_close();
+    ring_next = ring_count = 0;
     if (path == NULL) {
         out = stdout;
         owns_file = false;
@@ -194,8 +238,10 @@ accesslog_write(const char *user, const struct sockaddr *client,
 
     // Sin fflush acá: la línea queda en el buffer hasta accesslog_flush() (una vez por
     // vuelta del selector) o hasta que el buffer se llene. Así no hay un write() por request.
-    fprintf(out, "%s event=request user=%s client=%s atyp=%s dest=%s ip=%s rep=0x%02x\n",
-            when, who, cli, atyp_name(req->atyp), dst, ip, (unsigned) rep);
+    char line[LINE_BUF];
+    snprintf(line, sizeof(line), "%s event=request user=%s client=%s atyp=%s dest=%s ip=%s rep=0x%02x",
+             when, who, cli, atyp_name(req->atyp), dst, ip, (unsigned) rep);
+    emit(line);
 }
 
 void
@@ -218,7 +264,9 @@ accesslog_auth_fail(const struct sockaddr *client, const char *user, const size_
     char cli[ADDR_BUF];
     format_client(cli, sizeof(cli), client);
 
-    fprintf(out, "%s event=auth_fail user=%s client=%s\n", when, who, cli);
+    char line[LINE_BUF];
+    snprintf(line, sizeof(line), "%s event=auth_fail user=%s client=%s", when, who, cli);
+    emit(line);
 }
 
 void
@@ -249,6 +297,8 @@ accesslog_pop3_capture(const char *proxy_user, const char *dest, const uint16_t 
     char pp[USER_BUF];
     sanitize(pp, sizeof(pp), pop3_pass);
 
-    fprintf(out, "%s event=pop3_capture user=%s dest=%s:%u pop3_user=%s pop3_pass=%s\n",
-            when, who, d, (unsigned) dest_port, pu, pp);
+    char line[LINE_BUF];
+    snprintf(line, sizeof(line), "%s event=pop3_capture user=%s dest=%s:%u pop3_user=%s pop3_pass=%s",
+             when, who, d, (unsigned) dest_port, pu, pp);
+    emit(line);
 }

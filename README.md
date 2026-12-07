@@ -116,7 +116,7 @@ administrador por defecto el servidor avisa en el log de arranque que conviene c
 | `-u <usuario>` | usuario administrador para autenticación management (requerido) | |
 | `-p <password>` | contraseña del administrador (requerida) | |
 
-Subcomandos: `metrics`, `users list`, `users add <u> <p>`, `users del <u>`,
+Subcomandos: `metrics`, `accesslog [n]`, `users list`, `users add <u> <p>`, `users del <u>`,
 `users passwd <u> <p>`, `config get <clave>`, `config set <clave> <valor>`.
 
 Ejemplos (con el servidor corriendo con el administrador por defecto):

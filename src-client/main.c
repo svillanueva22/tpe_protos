@@ -14,7 +14,9 @@
 #include "logger.h"
 #include "tcpClientUtil.h"
 
-#define LINE_BUF 512
+/* alcanza para la linea mas larga que manda el servidor: una de ACCESSLOG (511 bytes) con
+ * su '.' de escape */
+#define LINE_BUF 1024
 
 #define EXIT_OK            0
 #define EXIT_CONN_ERROR    1
@@ -142,6 +144,13 @@ main(const int argc, char **argv)
 
     if (strcasecmp(group, "metrics") == 0 && args.cmd_argc == 1) {
         snprintf(cmd, sizeof(cmd), "METRICS");
+        multiline = 1;
+    } else if (strcasecmp(group, "accesslog") == 0 && args.cmd_argc <= 2) {
+        if (args.cmd_argc == 2) {
+            snprintf(cmd, sizeof(cmd), "ACCESSLOG %s", args.cmd_argv[1]);
+        } else {
+            snprintf(cmd, sizeof(cmd), "ACCESSLOG");
+        }
         multiline = 1;
     } else if (strcasecmp(group, "users") == 0 && args.cmd_argc == 2 && strcasecmp(args.cmd_argv[1], "list") == 0) {
         snprintf(cmd, sizeof(cmd), "USERS LIST");

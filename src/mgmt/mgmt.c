@@ -18,11 +18,18 @@
 #include "users.h"
 #include "mgmt.h"
 #include "mgmt_parse.h"
+#include "accesslog.h"
 
-/* Buffer de salida de cada conexion. Tiene que alojar el peor USERS LIST sin truncar:
- * USERS_MAX nombres de hasta USERS_CRED_MAX bytes, cada uno con su '\n' y un posible '.'
- * de escape (ver mgmt_cmd_users_list), mas "OK", "." y las respuestas pendientes (D9). */
-#define MGMT_WBUF_SIZE (USERS_MAX * (USERS_CRED_MAX + 2) + 1024)
+/* Buffer de salida de cada conexion. Tiene que alojar sin truncar la respuesta multilinea
+ * mas larga, mas "OK", "." y las respuestas pendientes (D9):
+ *  - USERS LIST: USERS_MAX nombres de hasta USERS_CRED_MAX bytes, cada uno con su '\n' y
+ *    un posible '.' de escape (ver mgmt_cmd_users_list).
+ *  - ACCESSLOG: ACCESSLOG_RING_LINES lineas de hasta ACCESSLOG_LINE_MAX - 1 bytes, con el
+ *    mismo '.' de escape y su '\n'. */
+#define MGMT_USERS_LIST_MAX (USERS_MAX * (USERS_CRED_MAX + 2))
+#define MGMT_ACCESSLOG_MAX  (ACCESSLOG_RING_LINES * (ACCESSLOG_LINE_MAX + 1))
+#define MGMT_WBUF_SIZE \
+    ((MGMT_USERS_LIST_MAX > MGMT_ACCESSLOG_MAX ? MGMT_USERS_LIST_MAX : MGMT_ACCESSLOG_MAX) + 1024)
 #define MGMT_ADMIN_MAX (MGMT_ADMIN_CRED_MAX + 1)
 
 /* ---------------------------------------------------------------------
@@ -181,6 +188,51 @@ mgmt_cmd_users_list(struct mgmt_conn *c) {
     mgmt_queue_line(c, ".");
 }
 
+/* ACCESSLOG [n]: las ultimas n lineas del access log (todas las que haya en memoria si no
+ * viene n o si n supera ACCESSLOG_RING_LINES), de la mas vieja a la mas nueva. Mismo escape
+ * de '.' inicial que USERS LIST; los caracteres de control ya los limpia accesslog.c. */
+static void
+mgmt_cmd_accesslog(struct mgmt_conn *c, size_t n) {
+    const size_t count = accesslog_recent_count();
+    if (n > count) {
+        n = count;
+    }
+    mgmt_queue_line(c, "OK");
+    for (size_t i = count - n; i < count; i++) {
+        const char *entry = accesslog_recent_at(i);
+        if (entry[0] == '.') {
+            char line[ACCESSLOG_LINE_MAX + 1];  /* '.' de escape + linea + '\0' */
+            snprintf(line, sizeof(line), ".%s", entry);
+            mgmt_queue_line(c, line);
+        } else {
+            mgmt_queue_line(c, entry);
+        }
+    }
+    mgmt_queue_line(c, ".");
+}
+
+/* Entero decimal positivo, solo digitos (sin signo, espacios ni basura). */
+static int
+parse_count(const char *s, size_t *out) {
+    if (s == NULL || *s == '\0') {
+        return 0;
+    }
+    size_t v = 0;
+    for (const char *p = s; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') {
+            return 0;
+        }
+        if (v < ACCESSLOG_RING_LINES) {  /* satura: todo lo que pase el maximo da igual */
+            v = v * 10 + (size_t) (*p - '0');
+        }
+    }
+    if (v == 0) {
+        return 0;
+    }
+    *out = v;
+    return 1;
+}
+
 static void
 mgmt_dispatch(struct mgmt_conn *c, char *line) {
     struct mgmt_command cmd;
@@ -215,6 +267,15 @@ mgmt_dispatch(struct mgmt_conn *c, char *line) {
         char payload[1024];  /* 17 lineas de metricas: ~450 bytes */
         mgmt_format_metrics(payload, sizeof(payload));
         mgmt_queue_multiline(c, payload);
+        return;
+    }
+    if (strcasecmp(cmd.argv[0], "ACCESSLOG") == 0 && argc <= 2) {
+        size_t n = ACCESSLOG_RING_LINES;
+        if (argc == 2 && !parse_count(cmd.argv[1], &n)) {
+            mgmt_queue_line(c, "ERR INVALID_ARGS n tiene que ser un entero positivo");
+            return;
+        }
+        mgmt_cmd_accesslog(c, n);
         return;
     }
     if (strcasecmp(cmd.argv[0], "USERS") == 0 && argc >= 2) {
