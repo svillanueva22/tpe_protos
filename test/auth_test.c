@@ -63,6 +63,45 @@ START_TEST (test_max_lengths) {
 }
 END_TEST
 
+START_TEST (test_lengths_with_embedded_nul) {
+    // RFC 1929 permite 0x00 dentro del campo: los largos tienen que ser ULEN y PLEN, no strlen
+    const uint8_t msg[] = { 0x01, 0x05, 'a', 0x00, 'b', 'c', 'd', 0x03, 'p', 0x00, 'q' };
+    struct auth_parser p;
+    bool errored = false;
+    auth_parser_init(&p);
+
+    const enum auth_state st = feed_one_by_one(&p, msg, N(msg), &errored);
+    ck_assert(auth_is_done(st, &errored));
+    ck_assert(!errored);
+    ck_assert_uint_eq(5, p.ulen);
+    ck_assert_uint_eq(3, p.plen);
+    ck_assert_int_eq(0, memcmp(p.username, "a\0bcd", 5));
+    ck_assert_int_eq(0, memcmp(p.password, "p\0q", 3));
+}
+END_TEST
+
+START_TEST (test_lengths_max) {
+    uint8_t msg[1 + 1 + 255 + 1 + 255];
+    size_t i = 0;
+    msg[i++] = 0x01;
+    msg[i++] = 255;
+    for(int j = 0; j < 255; j++) {
+        msg[i++] = 'a';
+    }
+    msg[i++] = 255;
+    for(int j = 0; j < 255; j++) {
+        msg[i++] = 'b';
+    }
+    struct auth_parser p;
+    bool errored = false;
+    auth_parser_init(&p);
+
+    feed_one_by_one(&p, msg, N(msg), &errored);
+    ck_assert_uint_eq(255, p.ulen);  // cabe en un uint8_t
+    ck_assert_uint_eq(255, p.plen);
+}
+END_TEST
+
 START_TEST (test_bad_version) {
     const uint8_t msg[] = { 0x05, 0x01, 'u', 0x01, 'p' };
     struct auth_parser p;
@@ -117,6 +156,8 @@ suite(void) {
 
     tcase_add_test(tc, test_ok_one_by_one);
     tcase_add_test(tc, test_max_lengths);
+    tcase_add_test(tc, test_lengths_with_embedded_nul);
+    tcase_add_test(tc, test_lengths_max);
     tcase_add_test(tc, test_bad_version);
     tcase_add_test(tc, test_empty_username);
     tcase_add_test(tc, test_empty_password);

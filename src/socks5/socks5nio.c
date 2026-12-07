@@ -18,6 +18,7 @@
 #include "users.h"
 #include "metrics.h"
 #include "accesslog.h"
+#include "config.h"
 #include "logger.h"
 
 #ifndef MSG_NOSIGNAL
@@ -164,11 +165,15 @@ auth_read(struct selector_key *key) {
         return SOCKS_ERROR;
     }
 
-    if(users_check(d->parser.username, d->parser.password)) {
+    // largos reales del parser, no strlen: un 0x00 embebido no puede truncar el campo (D5)
+    const size_t ulen = d->parser.ulen;
+    if(users_check(d->parser.username, ulen, d->parser.password, d->parser.plen)) {
         d->status = AUTH_STATUS_OK;
         memcpy(s->username, d->parser.username, sizeof(s->username));
+        metrics_auth_ok();
     } else {
         metrics_auth_fail();
+        accesslog_auth_fail((struct sockaddr *) &s->client_addr, d->parser.username, ulen);
     }
     if(-1 == auth_marshall(d->wb, d->status)
        || SELECTOR_SUCCESS != selector_set_interest_key(key, OP_WRITE)) {
@@ -263,7 +268,9 @@ socksv5_request_reply(struct selector_key *key, const enum socks_reply reply) {
         bnd_addr = (struct sockaddr *) &bnd;
     }
     metrics_rep(reply);
-    accesslog_write(s->username, (struct sockaddr *) &s->client_addr, &s->request, reply);
+    // dest_ip: la última IP a la que intentó conectar connecting.c (NULL si no hubo ninguna)
+    accesslog_write(s->username, (struct sockaddr *) &s->client_addr, &s->request,
+                    s->origin_addr_len > 0 ? (struct sockaddr *) &s->origin_addr : NULL, reply);
 
     if(-1 == request_marshall(&s->write_buffer, reply, bnd_addr)
        || SELECTOR_SUCCESS != selector_set_interest(key->s, s->client_fd, OP_WRITE)) {
@@ -340,6 +347,39 @@ static const unsigned  max_pool  = 500;
 static unsigned        pool_size = 0;
 static struct socks5  *pool      = NULL;
 
+/** conexiones activas, para el barrido de timeouts (socksv5_check_timeouts) */
+static struct socks5  *active    = NULL;
+
+time_t
+socks5_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
+}
+
+static void
+active_link(struct socks5 *s) {
+    s->active_prev = NULL;
+    s->active_next = active;
+    if(active != NULL) {
+        active->active_prev = s;
+    }
+    active = s;
+}
+
+static void
+active_unlink(struct socks5 *s) {
+    if(s->active_prev != NULL) {
+        s->active_prev->active_next = s->active_next;
+    } else {
+        active = s->active_next;
+    }
+    if(s->active_next != NULL) {
+        s->active_next->active_prev = s->active_prev;
+    }
+    s->active_prev = s->active_next = NULL;
+}
+
 static struct socks5 *
 socks5_new(const int client_fd) {
     struct socks5 *ret;
@@ -369,7 +409,9 @@ socks5_new(const int client_fd) {
     buffer_init(&ret->read_buffer,  N(ret->raw_buff_a), ret->raw_buff_a);
     buffer_init(&ret->write_buffer, N(ret->raw_buff_b), ret->raw_buff_b);
 
-    ret->references = 1;
+    ret->references    = 1;
+    ret->last_activity = socks5_now();
+    active_link(ret);
     metrics_conn_open();
     return ret;
 }
@@ -394,6 +436,7 @@ socks5_unref(struct socks5 *s) {
         s->origin_resolution = NULL;
     }
     metrics_conn_close();
+    active_unlink(s);
     if(pool_size < max_pool) {
         s->next = pool;
         pool    = s;
@@ -474,6 +517,7 @@ socksv5_done(struct selector_key *key);
 static void
 socksv5_read(struct selector_key *key) {
     struct state_machine *stm   = &ATTACHMENT(key)->stm;
+    ATTACHMENT(key)->last_activity = socks5_now();  // cuenta como actividad (idle_timeout, D10)
     const enum socks_v5state st = stm_handler_read(stm, key);
 
     if(SOCKS_ERROR == st || SOCKS_DONE == st) {
@@ -483,9 +527,15 @@ socksv5_read(struct selector_key *key) {
 
 static void
 socksv5_write(struct selector_key *key) {
-    struct state_machine *stm = &ATTACHMENT(key)->stm;
+    struct state_machine *stm   = &ATTACHMENT(key)->stm;
+    ATTACHMENT(key)->last_activity = socks5_now();  // cuenta como actividad (idle_timeout, D10)
     enum socks_v5state st = stm_handler_write(stm, key);
 
+    // FIX: si HELLO+AUTH (o AUTH+REQUEST) llegaron pegados en el mismo
+    // segmento TCP, el siguiente mensaje ya está en read_buffer cuando
+    // terminamos de escribir la respuesta anterior. Sin este loop quedaba
+    // sin procesar hasta el próximo aviso del selector (porteado de main,
+    // commit 0f98331, "Fix: socksv5_write").
     while((AUTH_READ == st || REQUEST_READ == st)
           && buffer_can_read(&ATTACHMENT(key)->read_buffer)) {
         st = stm_handler_read(stm, key);
@@ -499,6 +549,7 @@ socksv5_write(struct selector_key *key) {
 static void
 socksv5_block(struct selector_key *key) {
     struct state_machine *stm   = &ATTACHMENT(key)->stm;
+    ATTACHMENT(key)->last_activity = socks5_now();  // cuenta como actividad (idle_timeout, D10)
     const enum socks_v5state st = stm_handler_block(stm, key);
 
     if(SOCKS_ERROR == st || SOCKS_DONE == st) {
@@ -534,6 +585,48 @@ socksv5_done(struct selector_key *key) {
         // FIX: el esqueleto hacía abort(); un fd no registrado solo se cierra
         if(fds[i] != -1 && SELECTOR_SUCCESS != selector_unregister_fd(key->s, fds[i])) {
             close(fds[i]);
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Timeouts (D10)
+////////////////////////////////////////////////////////////////////////////////
+
+void
+socksv5_check_timeouts(fd_selector sel) {
+    static time_t last_sweep = 0;
+    const time_t now = socks5_now();
+    if(now == last_sweep) {
+        return;  // a lo sumo un barrido por segundo
+    }
+    last_sweep = now;
+
+    const struct config *cfg = config_get();
+    struct socks5 *next;
+    for(struct socks5 *s = active; s != NULL; s = next) {
+        // se guarda antes: cerrar la conexión la saca de la lista y puede liberarla
+        next = s->active_next;
+
+        struct selector_key key = { .s = sel, .fd = s->client_fd, .data = s };
+        const unsigned st = stm_state(&s->stm);
+
+        if(st == REQUEST_RESOLV) {
+            continue;  // lo acota el resolver; el thread tiene una referencia a `s`
+        }
+        if(st == REQUEST_CONNECTING) {
+            if(now - s->connect_started >= (time_t) cfg->connect_timeout_s) {
+                LOG(INFO, "connect al origen sin respuesta tras %us, se da por fallido",
+                    cfg->connect_timeout_s);
+                const unsigned nst = connecting_timeout(&key);
+                stm_force_state(&s->stm, nst, &key);
+                if(SOCKS_ERROR == nst || SOCKS_DONE == nst) {
+                    socksv5_done(&key);
+                }
+            }
+        } else if(cfg->idle_timeout_s != 0 && now - s->last_activity >= (time_t) cfg->idle_timeout_s) {
+            LOG(INFO, "conexión inactiva hace más de %us, se cierra", cfg->idle_timeout_s);
+            socksv5_done(&key);
         }
     }
 }

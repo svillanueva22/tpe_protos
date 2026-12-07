@@ -3,6 +3,7 @@
 #define SOCKS5NIO_H_Lw3pXc7Rk9TzQm2VbN5yHf8d
 
 #include <stdint.h>
+#include <time.h>
 #include <netdb.h>
 #include <sys/socket.h>
 
@@ -85,6 +86,12 @@ struct socks5 {
     /** se libera al destruir la conexión */
     struct addrinfo              *origin_resolution;
     struct addrinfo              *origin_resolution_current;
+    /**
+     * errno del último connect() asíncrono que falló (0 = ninguno). connecting_try_next lo usa
+     * para elegir el REP si ya no quedan direcciones que probar (FIX: antes se perdía y
+     * siempre salía EHOSTUNREACH, o sea REP 0x04 en vez de 0x05 / 0x06).
+     */
+    int                           origin_err;
 
     /** "" hasta que el cliente se autentica */
     char                          username[AUTH_MAX_LEN + 1];
@@ -116,7 +123,18 @@ struct socks5 {
     buffer                        write_buffer;
 
     unsigned                      references;
+    /** lista de libres del pool (solo mientras NO está activa) */
     struct socks5                *next;
+
+    /**
+     * Lista doble de conexiones activas, para el barrido de timeouts (D10). Entra en
+     * socks5_new y sale cuando se libera (socks5_unref).
+     */
+    struct socks5                *active_prev, *active_next;
+    /** segundos (reloj monotónico) del último evento de I/O de la conexión */
+    time_t                        last_activity;
+    /** segundos en que empezó el connect() al origen que está en curso */
+    time_t                        connect_started;
 };
 
 #define ATTACHMENT(key) ((struct socks5 *)(key)->data)
@@ -128,6 +146,22 @@ socksv5_passive_accept(struct selector_key *key);
 /** libera el pool; llamar después de selector_destroy */
 void
 socksv5_pool_destroy(void);
+
+/** segundos de un reloj monotónico (no salta si cambian la hora del sistema) */
+time_t
+socks5_now(void);
+
+/**
+ * Barrido de timeouts (D10). Lo llama main una vez por vuelta del selector; hace trabajo a
+ * lo sumo una vez por segundo. Lee config_get() en cada barrido, así que un cambio por
+ * management vale de inmediato también para las conexiones que ya existen.
+ *   - connect_timeout_s: un connect() en curso que tarda más se da por fallido (ETIMEDOUT):
+ *     se prueba la siguiente dirección y, si no hay más, se responde REP 0x06.
+ *   - idle_timeout_s (0 = nunca): se cierra la conexión que lleva ese tiempo sin I/O.
+ *     No aplica mientras se resuelve el nombre (REQUEST_RESOLV) ni durante un connect().
+ */
+void
+socksv5_check_timeouts(fd_selector s);
 
 void socks5_ref(struct socks5 *s);
 void socks5_unref(struct socks5 *s);

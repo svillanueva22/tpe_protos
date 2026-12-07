@@ -71,15 +71,37 @@ Version 1.0
 6. COMANDOS (post-autenticacion)
 
    METRICS
-       Devuelve, en formato de listado multilinea, las metricas acumuladas:
-       conexiones historicas, concurrentes, bytes transferidos, fallos de
-       autenticacion, y un conteo por codigo de REP de SOCKS5.
+       Devuelve, en formato de listado multilinea, las metricas acumuladas
+       del proxy SOCKS (el trafico del propio management no se cuenta), una
+       por linea con la forma clave=valor y siempre en este orden:
+
+           conexiones_historicas    conexiones SOCKS aceptadas desde que
+                                    arranco el servidor
+           conexiones_concurrentes  conexiones SOCKS abiertas ahora
+           conexiones_pico          maximo de concurrentes que se vio
+           bytes_cliente_a_origen   bytes transferidos cliente -> origen
+           bytes_origen_a_cliente   bytes transferidos origen -> cliente
+           bytes_totales            suma de los dos anteriores
+           auth_ok                  autenticaciones RFC 1929 exitosas
+           fallos_auth              autenticaciones RFC 1929 rechazadas
+           rep_0x00 ... rep_0x08    respuestas SOCKS enviadas por codigo
+                                    REP (0x00 = exito); 9 lineas
+
+       Los valores son enteros decimales sin signo. Las metricas son
+       volatiles: se ponen en cero al reiniciar el servidor.
 
    USERS LIST
-       Listado multilinea de usuarios configurados (sin mostrar passwords).
+       Listado multilinea de usuarios configurados (sin mostrar passwords),
+       un nombre por linea. Para que ningun nombre se confunda con el
+       terminador del listado, un nombre que empieza con '.' se envia con
+       otro '.' adelante (igual que el "dot-stuffing" de POP3): el cliente
+       debe quitar un '.' inicial de cada linea del listado. Los caracteres
+       de control dentro de un nombre se reemplazan por '_'.
 
    USERS ADD <usuario> <password>
-       Da de alta un usuario. ERR USER_EXISTS si ya existe.
+       Da de alta un usuario. Usuario y password de 1 a 255 bytes (ERR
+       INVALID_ARGS si no). ERR USER_EXISTS si ya existe; ERR USERS_FULL si
+       se alcanzo el maximo de usuarios (64).
 
    USERS DEL <usuario>
        Da de baja un usuario. ERR NOT_FOUND si no existe.
@@ -89,13 +111,34 @@ Version 1.0
        existe.
 
    CONFIG GET <clave>
-       Devuelve el valor actual de una clave de configuracion (buffer size,
-       timeouts, sniffer on/off, nivel de log). ERR NOT_FOUND si la clave
-       no existe.
+       Devuelve el valor actual de una clave de configuracion ("OK <valor>").
+       ERR NOT_FOUND si la clave no existe.
 
    CONFIG SET <clave> <valor>
-       Cambia una clave de configuracion en caliente. ERR INVALID_ARGS si
-       el valor no es valido para esa clave.
+       Cambia una clave de configuracion en caliente. ERR NOT_FOUND si la
+       clave no existe; ERR INVALID_ARGS si el valor no es valido para esa
+       clave (en ese caso no cambia nada).
+
+       Claves (en minusculas):
+
+           connect_timeout   segundos, 1 a 300 (por defecto 10). Tiempo
+                             maximo para que se complete el connect() al
+                             origen. Si vence, se prueba la siguiente
+                             direccion y, si no quedan, el proxy responde
+                             REP 0x06. Se aplica de inmediato, tambien a
+                             los connect() que ya estan en curso.
+           idle_timeout      segundos, 0 a 86400 (por defecto 300; 0 = sin
+                             limite). Se cierra una conexion SOCKS que lleva
+                             ese tiempo sin trafico. Se aplica de inmediato
+                             a todas las conexiones. No cuenta mientras se
+                             resuelve el nombre ni durante un connect().
+           sniffer           on | off. Activa o desactiva el sniffer de
+                             credenciales POP3 (Entrega 2).
+           log_level         DEBUG | INFO | ERROR | FATAL. Nivel minimo del
+                             log de depuracion del servidor.
+
+       Los enteros son solo digitos decimales (sin signo, espacios ni
+       texto adicional); on/off y los niveles no distinguen mayusculas.
 
    QUIT
        Cierra la conexion de management de forma prolija. Responde 'OK' y
@@ -109,6 +152,7 @@ Version 1.0
    INVALID_ARGS         -- cantidad o formato de argumentos invalido
    NOT_FOUND            -- el recurso (usuario, clave de config) no existe
    USER_EXISTS          -- alta de un usuario que ya existe
+   USERS_FULL           -- no se pueden dar de alta mas usuarios (maximo 64)
    INTERNAL_ERROR        -- error interno del servidor
 
 8. EJEMPLO DE SESION
@@ -120,8 +164,21 @@ Version 1.0
    S: OK
    S: conexiones_historicas=42
    S: conexiones_concurrentes=3
+   S: conexiones_pico=7
+   S: bytes_cliente_a_origen=65536
+   S: bytes_origen_a_cliente=983040
    S: bytes_totales=1048576
+   S: auth_ok=40
    S: fallos_auth=2
+   S: rep_0x00=39
+   S: rep_0x01=0
+   S: rep_0x02=0
+   S: rep_0x03=0
+   S: rep_0x04=1
+   S: rep_0x05=2
+   S: rep_0x06=0
+   S: rep_0x07=0
+   S: rep_0x08=0
    S: .
    C: USERS ADD pepe 1234
    S: OK

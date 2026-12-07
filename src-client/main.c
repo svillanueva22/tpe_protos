@@ -82,7 +82,9 @@ read_response(int sock, int multiline, char *errbuf, size_t errcap)
         for (;;) {
             if (read_line(sock, line, sizeof(line)) < 0) return -2;
             if (strcmp(line, ".") == 0) break;
-            printf("%s\n", line);
+            /* "dot-stuffing" (RFC de management, USERS LIST): una linea que empieza con '.'
+             * trae un '.' de escape adelante que no es parte del nombre */
+            printf("%s\n", line[0] == '.' ? line + 1 : line);
         }
         return 0;
     }

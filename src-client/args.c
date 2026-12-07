@@ -26,8 +26,9 @@ static void
 version(void)
 {
     fprintf(stderr,
-            "mgmt-client version 0.0\n"
-            "ITBA Protocolos de Comunicación 2026/2 -- Grupo X\n");
+            "mgmt-client version 1.0\n"
+            "ITBA Protocolos de Comunicación 2026/2 -- Grupo 14\n"
+            "Licencia MIT (ver LICENSE)\n");
 }
 
 static void
