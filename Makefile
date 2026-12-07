@@ -1,9 +1,11 @@
 .PHONY: all clean test debug smoke
 
 CC      = gcc
-# EXTRA_CFLAGS lo usa `make debug` para agregar los sanitizers (ver más abajo).
+# Build de entrega: optimizado y sin símbolos de debug. `make debug` cambia OPTFLAGS por
+# -g -O0 y agrega los sanitizers vía EXTRA_CFLAGS (ver más abajo).
+OPTFLAGS     = -O2
 EXTRA_CFLAGS =
-CFLAGS  = -std=c11 -Wall -Wextra -pedantic -g -D_POSIX_C_SOURCE=200112L -pthread $(EXTRA_CFLAGS)
+CFLAGS  = -std=c11 -Wall -Wextra -pedantic $(OPTFLAGS) -D_POSIX_C_SOURCE=200112L -pthread $(EXTRA_CFLAGS)
 LDFLAGS = -pthread $(EXTRA_CFLAGS)
 BUILD   = build
 # SUFFIX vale "-debug" en `make debug`, para no pisar los binarios normales.
@@ -78,7 +80,7 @@ endif
 # otros nombres de binario (socks5d-debug, mgmt-client-debug) para no mezclarlos con
 # los normales: las pruebas de stress se hacen SIEMPRE con el build sin sanitizers.
 debug:
-	$(MAKE) BUILD=$(BUILD)/debug SUFFIX=-debug \
+	$(MAKE) BUILD=$(BUILD)/debug SUFFIX=-debug OPTFLAGS="-g -O0" \
 	    EXTRA_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" all
 
 # ── Compilación de objetos ────────────────────────────────────────────

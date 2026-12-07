@@ -22,13 +22,22 @@
 #include "socks5nio.h"
 #include "users.h"
 
-static volatile sig_atomic_t done = 0;
+// Apagado ordenado: la primera SIGINT/SIGTERM cierra los sockets pasivos y espera a que
+// terminen las conexiones SOCKS activas; la segunda fuerza la salida inmediata.
+static volatile sig_atomic_t signals_received = 0;
 
 static void
 sigterm_handler(const int signal) {
     (void) signal;
-    done = 1;
+    if (signals_received < 2) {
+        signals_received = signals_received + 1;
+    }
 }
+
+// Sockets pasivos (SOCKS IPv4/IPv6 y management), para dejar de aceptar al apagar.
+#define MAX_PASSIVE 3
+static int      passive_fds[MAX_PASSIVE];
+static unsigned passive_n = 0;
 
 static void
 passive_close(struct selector_key *key) {
@@ -97,8 +106,20 @@ listen_on(fd_selector selector, const char *addr, const unsigned short port, con
         close(fd);
         return false;
     }
+    if (passive_n < MAX_PASSIVE) {
+        passive_fds[passive_n++] = fd;
+    }
     LOG(INFO, "%s escuchando en %s:%hu", name, addr, port);
     return true;
+}
+
+// Desregistra los sockets pasivos (passive_close los cierra): no entran conexiones nuevas.
+static void
+stop_listening(fd_selector selector) {
+    for (unsigned i = 0; i < passive_n; i++) {
+        selector_unregister_fd(selector, passive_fds[i]);
+    }
+    passive_n = 0;
 }
 
 int
@@ -183,7 +204,19 @@ main(const int argc, char **argv) {
         goto finally;
     }
 
-    while (!done) {
+    bool draining = false;
+    while (signals_received < 2) {
+        if (signals_received == 1 && !draining) {
+            draining = true;
+            stop_listening(selector);
+            LOG(INFO, "apagando: no se aceptan conexiones nuevas; esperando a %u conexiones "
+                      "activas (otra señal fuerza la salida)", socksv5_active_count());
+        }
+        // Las sesiones de management abiertas no frenan el apagado: son interactivas y
+        // podrían retenerlo indefinidamente. Las cierra selector_destroy más abajo.
+        if (draining && socksv5_active_count() == 0) {
+            break;
+        }
         ss = selector_select(selector);
         if (ss != SELECTOR_SUCCESS) {
             LOG(ERROR, "sirviendo: %s", ss == SELECTOR_IO ? strerror(errno) : selector_error(ss));

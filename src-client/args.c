@@ -46,6 +46,7 @@ usage(const char *progname)
             "\n"
             "Subcomandos:\n"
             "   metrics\n"
+            "   accesslog [n]    (últimas n líneas del access log; sin n, todas las que guarda)\n"
             "   users list\n"
             "   users add <usuario> <password>\n"
             "   users del <usuario>\n"

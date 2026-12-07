@@ -5,8 +5,9 @@ Version 1.0
 
    Este documento describe el protocolo de administracion remota (management)
    del servidor SOCKSv5 implementado para el TPE. Permite a un administrador
-   consultar metricas, administrar usuarios y leer/modificar la configuracion
-   en tiempo de ejecucion, sin reiniciar el servidor.
+   consultar metricas, administrar usuarios, consultar el registro de accesos
+   y leer/modificar la configuracion en tiempo de ejecucion, sin reiniciar el
+   servidor.
 
 2. TRANSPORTE
 
@@ -140,6 +141,31 @@ Version 1.0
        Los enteros son solo digitos decimales (sin signo, espacios ni
        texto adicional); on/off y los niveles no distinguen mayusculas.
 
+   ACCESSLOG [n]
+       Listado multilinea con las ultimas n lineas del registro de accesos
+       (access log), de la mas vieja a la mas nueva. Sin n, o si n supera la
+       cantidad guardada, devuelve todas las que haya. El servidor guarda en
+       memoria las ultimas 64 lineas; el registro completo es el archivo
+       elegido con -A (por defecto access.log). n es un entero decimal
+       positivo; ERR INVALID_ARGS si no.
+
+       Cada linea tiene exactamente el formato del archivo: fecha ISO-8601
+       en UTC y campos clave=valor separados por espacios. El campo event=
+       indica el tipo de evento:
+
+           request       un CONNECT y su resultado: user, client (IP:puerto
+                         del cliente), atyp (ipv4 | fqdn | ipv6), dest
+                         (destino pedido y puerto), ip (IP a la que se
+                         conecto el proxy, '-' si no hubo) y rep (codigo
+                         REP enviado, en hexadecimal).
+           auth_fail     credenciales RFC 1929 rechazadas: user, client.
+           pop3_capture  credenciales POP3 capturadas por el sniffer.
+
+       En memoria, una linea de mas de 511 bytes se guarda truncada y
+       terminada en "..."; en el archivo va entera. Como en USERS LIST, una
+       linea que empieza con '.' se envia con otro '.' adelante. El registro
+       en memoria es volatil: se pierde al reiniciar el servidor.
+
    QUIT
        Cierra la conexion de management de forma prolija. Responde 'OK' y
        el servidor hace shutdown() del lado de escritura.
@@ -182,6 +208,11 @@ Version 1.0
    S: .
    C: USERS ADD pepe 1234
    S: OK
+   C: ACCESSLOG 2
+   S: OK
+   S: 2026-12-07T18:05:53Z event=auth_fail user=mal client=127.0.0.1:50019
+   S: 2026-12-07T18:05:53Z event=request user=hola client=127.0.0.1:50020 atyp=fqdn dest=localhost:9 ip=127.0.0.1 rep=0x05
+   S: .
    C: QUIT
    S: OK
 
@@ -191,3 +222,7 @@ Version 1.0
    management se expone solo en una interfaz de confianza (loopback o red
    interna), igual que asume el enunciado del TPE. No es un requisito de
    esta entrega cifrar el canal.
+
+   ACCESSLOG expone datos sensibles: usuarios, IPs de los clientes, sitios
+   visitados y, si el sniffer esta activo, credenciales POP3 capturadas.
+   Por eso, como el resto de los comandos, requiere AUTH previo.

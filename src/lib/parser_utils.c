@@ -11,7 +11,9 @@
 
 const char *
 parser_utils_strcmpi_event(const enum string_cmp_event_types type) {
-    const char *ret;
+    // FIX: valor por defecto; con -O2 gcc avisa -Wmaybe-uninitialized porque un enum fuera
+    // de rango no entra en ningún case.
+    const char *ret = "?";
 
     switch(type) {
         case STRING_CMP_MAYEQ:

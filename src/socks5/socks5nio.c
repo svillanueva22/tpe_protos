@@ -50,6 +50,17 @@ recv_to_buffer(const int fd, buffer *b) {
     return -1;
 }
 
+/**
+ * Deja bytes para el parser del estado actual. Si en el buffer quedaron bytes de un mensaje
+ * anterior (el cliente mandó varios mensajes juntos, pipelining) se usan esos y no se toca
+ * el socket: así un EOF del cliente no aborta un mensaje que ya llegó entero.
+ * false si hubo error o EOF.
+ */
+static bool
+fill_if_empty(const int fd, buffer *b) {
+    return buffer_can_read(b) || recv_to_buffer(fd, b) >= 0;
+}
+
 /** -1 si hubo error, 0 si quedan bytes por mandar, 1 si se vació el buffer */
 static int
 send_from_buffer(const int fd, buffer *b) {
@@ -94,8 +105,7 @@ hello_read(struct selector_key *key) {
     struct hello_st *d = &ATTACHMENT(key)->client.hello;
     bool error = false;
 
-    const ssize_t n = recv_to_buffer(key->fd, d->rb);
-    if(n < 0) {
+    if(!fill_if_empty(key->fd, d->rb)) {
         return SOCKS_ERROR;
     }
     const enum hello_state st = hello_consume(d->rb, &d->parser, &error);
@@ -153,8 +163,7 @@ auth_read(struct selector_key *key) {
     struct auth_st *d = &s->client.auth;
     bool error = false;
 
-    const ssize_t n = recv_to_buffer(key->fd, d->rb);
-    if(n < 0) {
+    if(!fill_if_empty(key->fd, d->rb)) {
         return SOCKS_ERROR;
     }
     const enum auth_state st = auth_consume(d->rb, &d->parser, &error);
@@ -244,8 +253,7 @@ static unsigned
 request_read(struct selector_key *key) {
     struct request_st *d = &ATTACHMENT(key)->client.request;
 
-    const ssize_t n = recv_to_buffer(key->fd, d->rb);
-    if(n < 0) {
+    if(!fill_if_empty(key->fd, d->rb)) {
         return SOCKS_ERROR;
     }
     const enum request_state st = request_consume(d->rb, &d->parser, NULL);
@@ -349,6 +357,12 @@ static struct socks5  *pool      = NULL;
 
 /** conexiones activas, para el barrido de timeouts (socksv5_check_timeouts) */
 static struct socks5  *active    = NULL;
+static unsigned        active_n  = 0;
+
+unsigned
+socksv5_active_count(void) {
+    return active_n;
+}
 
 time_t
 socks5_now(void) {
@@ -365,6 +379,7 @@ active_link(struct socks5 *s) {
         active->active_prev = s;
     }
     active = s;
+    active_n++;
 }
 
 static void
@@ -378,6 +393,7 @@ active_unlink(struct socks5 *s) {
         s->active_next->active_prev = s->active_prev;
     }
     s->active_prev = s->active_next = NULL;
+    active_n--;
 }
 
 static struct socks5 *

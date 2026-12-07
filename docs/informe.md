@@ -136,19 +136,19 @@ manda `MGMT 1.0\n`; el único comando válido antes de `AUTH <usuario> <password
 `AUTH` (comparación en tiempo constante, `ct_equal`, para no filtrar por tiempo cuál de los dos
 campos falló). Comandos post-autenticación: `METRICS` (una línea `clave=valor` por métrica,
 formato en decisión D7 de la Parte C), `USERS LIST/ADD/DEL/PASSWD`, `CONFIG GET/SET` (claves de
-la Parte C, decisión D6) y `QUIT`. Las respuestas son `OK [payload]` o, para listados,
+la Parte C, decisión D6), `ACCESSLOG [n]` (últimas `n` líneas del access log, ver 2.4) y `QUIT`. Las respuestas son `OK [payload]` o, para listados,
 `OK` seguido de una línea por ítem y una línea `.` de cierre (como POP3); los errores son
 `ERR <CÓDIGO> <mensaje>`.
 
 **Parser incremental.** `mgmt_line_buffer` arma una línea byte a byte (hasta `MGMT_LINE_MAX` =
 256 bytes; una línea más larga se descarta con `ERR INVALID_ARGS`) y `mgmt_parse_command` la
 tokeniza por espacios (hasta 4 tokens). El buffer de salida de cada conexión es fijo y
-dimensionado para el peor `USERS LIST` sin truncar (decisión D9 de la Parte C); se escribe con
+dimensionado para el peor `USERS LIST` o `ACCESSLOG` sin truncar (decisión D9 de la Parte C); se escribe con
 `OP_WRITE` y E/S parcial, igual que el camino de datos de SOCKS.
 
 **`mgmt-client`.** Conecta (bloqueante: no es parte del camino caliente del servidor), valida el
 banner, manda `AUTH` con las credenciales de `-u`/`-p`, y traduce un único subcomando de línea de
-comandos (`metrics`, `users list/add/del/passwd`, `config get/set`) al comando de texto
+comandos (`metrics`, `accesslog [n]`, `users list/add/del/passwd`, `config get/set`) al comando de texto
 correspondiente. Distingue con el código de salida si el fallo fue de red, de autenticación, del
 servidor o de uso (`EXIT_CONN_ERROR`, `EXIT_AUTH_ERROR`, `EXIT_SERVER_ERROR`, `EXIT_USAGE_ERROR`).
 
@@ -179,6 +179,9 @@ El servidor mantiene tres estados globales con API explícita y un registro de a
   cuándo?": `grep 'dest=example.com' access.log`, o por IP con `grep 'ip=93.184.216.34'`. Se
   guardan nombre, IP y hora juntos porque una IP sola no identifica un sitio (CDN, hosting
   compartido).
+  Las últimas 64 líneas quedan además en memoria (arreglo circular en `accesslog.c`) y se
+  consultan por management con `ACCESSLOG [n]` / `mgmt-client … accesslog [n]`, sin acceso al
+  archivo del servidor. El registro completo sigue siendo el archivo.
 
   La contraseña **nunca** se registra. El usuario de un intento fallido se trunca a 255 bytes y los
   caracteres de control se reemplazan por `_`.
@@ -385,8 +388,6 @@ _PENDIENTE (Parte D)._
 - **Thread de log.** Un thread que solo escriba el log desde una cola permitiría afirmar que el
   selector nunca se bloquea por el disco. Cambia solo `accesslog.c` (decisión D1).
 - **Rotación de logs** reabriendo el archivo por una señal o un comando de management.
-- **Consulta del access log por management**: devolver la ruta del archivo o las últimas `N`
-  líneas.
 - **Buffers de tamaño configurable** (`buffer_size`): exige buffers variables por conexión y un
   pool que los contemple (decisión D10).
 - **Métricas por usuario** (consumo, conexiones) en lugar de una línea de cierre en el log.

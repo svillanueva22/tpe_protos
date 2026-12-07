@@ -65,9 +65,15 @@ struct connecting {
 
 struct copy {
     int                  *fd;
+    /** rb: lo leído de *fd (es el wb del otro lado); wb: lo pendiente de mandar a *fd */
     buffer               *rb, *wb;
+    /** interés actual de *fd; se recalcula con copy_update_interest */
     fd_interest           duplex;
     struct copy          *other;
+    /** *fd mandó EOF (o falló la lectura): no se lee más de este lado */
+    bool                  read_closed;
+    /** ya se hizo shutdown(SHUT_WR) de *fd */
+    bool                  write_closed;
 };
 
 /**
@@ -146,6 +152,13 @@ socksv5_passive_accept(struct selector_key *key);
 /** libera el pool; llamar después de selector_destroy */
 void
 socksv5_pool_destroy(void);
+
+/**
+ * Cantidad de conexiones SOCKS vivas (de socks5_new a la liberación en socks5_unref). La usa
+ * main en el apagado ordenado para saber cuándo terminaron todas.
+ */
+unsigned
+socksv5_active_count(void);
 
 /** segundos de un reloj monotónico (no salta si cambian la hora del sistema) */
 time_t
