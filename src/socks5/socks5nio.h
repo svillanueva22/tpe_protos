@@ -65,9 +65,15 @@ struct connecting {
 
 struct copy {
     int                  *fd;
+    /** rb: lo leído de *fd (es el wb del otro lado); wb: lo pendiente de mandar a *fd */
     buffer               *rb, *wb;
+    /** interés actual de *fd; se recalcula con copy_update_interest */
     fd_interest           duplex;
     struct copy          *other;
+    /** *fd mandó EOF (o falló la lectura): no se lee más de este lado */
+    bool                  read_closed;
+    /** ya se hizo shutdown(SHUT_WR) de *fd */
+    bool                  write_closed;
 };
 
 /**
