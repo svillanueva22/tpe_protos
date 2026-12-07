@@ -357,6 +357,12 @@ static struct socks5  *pool      = NULL;
 
 /** conexiones activas, para el barrido de timeouts (socksv5_check_timeouts) */
 static struct socks5  *active    = NULL;
+static unsigned        active_n  = 0;
+
+unsigned
+socksv5_active_count(void) {
+    return active_n;
+}
 
 time_t
 socks5_now(void) {
@@ -373,6 +379,7 @@ active_link(struct socks5 *s) {
         active->active_prev = s;
     }
     active = s;
+    active_n++;
 }
 
 static void
@@ -386,6 +393,7 @@ active_unlink(struct socks5 *s) {
         s->active_next->active_prev = s->active_prev;
     }
     s->active_prev = s->active_next = NULL;
+    active_n--;
 }
 
 static struct socks5 *
