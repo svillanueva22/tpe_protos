@@ -154,11 +154,10 @@ El protocolo está documentado en detalle en `docs/rfc-monitoreo.txt`. Resumen:
 - Errores: `ERR <CODIGO> <descripción>`.
 - Autenticación del administrador separada de los usuarios del proxy SOCKS.
 
-**Estado de implementación:** el RFC está escrito y el módulo `src/mgmt/mgmt.c`
-existe. La integración al binario `socks5d` (Makefile + reemplazo del TODO en
-`main.c:34` por `mgmt_passive_accept`) y la implementación real de
-`metrics.c`/`users.c`/`config.c` (antes stubs) ya están resueltas en la rama
-`parte-c/contratos`; resta el merge a esta rama. Ver §4.
+**Estado de implementación:** resuelto. El RFC está escrito, `src/mgmt/mgmt.c`
+está integrado al binario `socks5d` (Makefile + `mgmt_passive_accept` en
+`main.c`) y usa la implementación real de `metrics.c`/`users.c`/`config.c`
+(antes stubs). Mergeado a `main`. Ver §4.
 
 ### 2.7 Parsers
 
@@ -234,10 +233,10 @@ devolviendo `0x04` en vez del `0x05` correcto.
 
 **Confirmado en test T2** (ver §7).
 
-**Estado: resuelto en `parte-c/contratos`, pendiente de merge.** `last_err` ya
-no se inicializa fijo en `EHOSTUNREACH`: se toma de `s->origin_err` (el errno
-real guardado tras el `getsockopt` que falló) y solo cae a `EHOSTUNREACH` como
-default cuando no hay un error previo guardado.
+**Estado: resuelto, mergeado a `main`.** `last_err` ya no se inicializa fijo en
+`EHOSTUNREACH`: se toma de `s->origin_err` (el errno real guardado tras el
+`getsockopt` que falló) y solo cae a `EHOSTUNREACH` como default cuando no hay
+un error previo guardado.
 
 ### 3.3 Límite de FD_SETSIZE
 
@@ -258,9 +257,8 @@ TODO en `main.c:34` ("Parte D: reemplazar por mgmt_passive_accept") marca el pun
 de integración. El cliente `mgmt-client` fue implementado pero no puede conectarse
 porque el servidor cierra inmediatamente las conexiones al puerto de management.
 
-**Estado: resuelto en `parte-c/contratos`, pendiente de merge.** El TODO de
-`main.c:34` ya está reemplazado y el Makefile ya incluye las fuentes de
-`src/mgmt/`.
+**Estado: resuelto, mergeado a `main`.** El TODO de `main.c:34` ya está
+reemplazado y el Makefile ya incluye las fuentes de `src/mgmt/`.
 
 ### 3.5 Access log con timestamps de compilación
 
@@ -268,11 +266,11 @@ El logger de la cátedra (`logger.h`) usa las macros `__DATE__`/`__TIME__` para
 generar el timestamp, que se fija en el momento de compilación. El access log
 registra esa hora estática en lugar de la hora real del evento. Ver §4.
 
-**Estado: resuelto.** `logger.h` se corrigió para tomar la hora real con
-`time(NULL)` + `strftime` en cada invocación de `LOG(...)`, en vez de las
-macros de compilación. Por separado, el formato del access log propiamente
-dicho (`accesslog_write`) ya incluye el destino de la conexión (`dest_ip`) en
-`parte-c/contratos`; pendiente de merge a esta rama.
+**Estado: resuelto, mergeado a `main`.** `logger.h` se corrigió para tomar la
+hora real con `time(NULL)` + `strftime` en cada invocación de `LOG(...)`, en
+vez de las macros de compilación. Por separado, el formato del access log
+propiamente dicho (`accesslog_write`) ya incluye el destino de la conexión
+(`dest_ip`).
 
 ### 3.6 Pool de struct socks5 — fix de contador
 
@@ -320,11 +318,11 @@ respuesta del servidor — lo decide el cliente según qué comando mandó
 
 | Limitación | Detalle | Estado |
 |---|---|---|
-| Management no conectado | `src/mgmt/mgmt.c` existe pero no se compila en `socks5d`. El puerto de management acepta conexiones y las cierra inmediatamente (stub en `main.c:34`). | Resuelto en `parte-c/contratos`, pendiente merge |
-| Métricas no implementadas | `src/server/metrics.c` tenía la API completa pero todas las funciones eran stubs vacíos. | Resuelto en `parte-c/contratos`, pendiente merge |
+| Management no conectado | `src/mgmt/mgmt.c` existe pero no se compila en `socks5d`. El puerto de management acepta conexiones y las cierra inmediatamente (stub en `main.c:34`). | Resuelto |
+| Métricas no implementadas | `src/server/metrics.c` tenía la API completa pero todas las funciones eran stubs vacíos. | Resuelto |
 | Access log sin timestamps reales / sin destino | El logger usaba `__DATE__`/`__TIME__` (compilación) y el access log no registraba el destino de la conexión. | Resuelto (ver §3.5) |
 | Bug TCP pipelining | Si hello + auth llegan en un solo write TCP, auth no se procesaba. Ver §3.1. | Resuelto |
-| Bug REP ECONNREFUSED | Se devolvía `0x04` (host unreachable) en vez de `0x05` (connection refused). Ver §3.2. | Resuelto en `parte-c/contratos`, pendiente merge |
+| Bug REP ECONNREFUSED | Se devolvía `0x04` (host unreachable) en vez de `0x05` (connection refused). Ver §3.2. | Resuelto |
 | Mezcla de contadores de métricas | `mgmt.c` llevaba su propio `g_metrics` en vez de usar `src/server/metrics.c`. Ver §3.7. | Resuelto |
 | Sin timeout de connect | `CONNECT_TIMEOUT_SEC 30` está definido en `connecting.c:14` pero nunca se usa. El timeout real lo impone el sistema operativo (puede ser varios minutos). | Abierta |
 | SIGINT no hace graceful drain | Al recibir SIGINT/SIGTERM, `selector_destroy` cierra inmediatamente todos los fds registrados, cortando conexiones activas. No se espera a que terminen los transfers en curso. | Abierta |
@@ -410,12 +408,12 @@ curl: (7) Can't complete SOCKS5 connection to 127.0.0.1. (4)
 El `(4)` indica que curl recibió `REP 0x04` (host unreachable). El correcto sería
 `REP 0x05` (connection refused). Ver §3.2.
 
-> Resultado con el fix de `parte-c/contratos` ya mergeado: pendiente de
-> re-ejecutar este test contra el binario final antes de la entrega.
+> El fix ya está mergeado en `main`. Pendiente de re-ejecutar este test
+> contra el binario final antes de la entrega.
 
 ---
 
-### T3 — Pipelining TCP (bug conocido)
+### T3 — Pipelining TCP (bug corregido, ver §3.1)
 
 ```python
 import socket, time
@@ -510,6 +508,12 @@ make test   # todos los tests pasan
 ```
 
 Con clang: 1 warning en `src/socks5/request.c:199` (conversión `size_t`→`ssize_t`).
+
+> Verificado sobre el estado actual de `main` (con las 4 partes ya
+> mergeadas): `make` compila con 0 warnings y 0 errores con gcc y genera
+> `socks5d` y `mgmt-client`. `make test` no se pudo correr en este chequeo
+> por no tener la librería `check` instalada en el entorno de verificación;
+> se recomienda correrlo localmente antes de la entrega.
 
 ---
 
@@ -651,9 +655,9 @@ también el tráfico IPv4, permitiendo bindear ambas familias al mismo puerto.
 
 ## 10. Ejemplos de configuración y monitoreo
 
-> **Nota:** la integración de management al binario `socks5d` ya está resuelta
-> en `parte-c/contratos` (ver §3.4); los comandos a continuación funcionan una
-> vez mergeada esa rama a esta.
+> **Nota:** la integración de management al binario `socks5d` ya está
+> resuelta y mergeada a `main` (ver §3.4); los comandos a continuación ya
+> funcionan contra el binario actual.
 
 ### Uso del cliente `mgmt-client`
 
@@ -734,7 +738,7 @@ consideraciones de seguridad) está documentado en `docs/rfc-monitoreo.txt`.
 │                                                                  │
 │  ┌────────────┐   ┌──────────────┐   ┌─────────────────────┐   │
 │  │ src/server │   │  src/socks5  │   │     src/mgmt        │   │
-│  │  main.c    │   │  socks5nio.c │   │  mgmt.c (pendiente) │   │
+│  │  main.c    │   │  socks5nio.c │   │  mgmt.c             │   │
 │  │  args.c    │   │  hello.c     │   └─────────────────────┘   │
 │  │  users.c   │   │  auth.c      │                              │
 │  │  metrics.c │   │  request.c   │   ┌─────────────────────┐   │
