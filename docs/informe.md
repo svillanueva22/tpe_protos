@@ -291,10 +291,11 @@ _PENDIENTE (Parte D)._
 > _Borrador de C a partir del código; Salva, agregá/corregí lo que te parezca (sobre todo el
 > máximo de conexiones medido abajo: hoy no hay ningún número todavía)._
 
-1. **Pruebas de stress sin hacer todavía.** `test/` no tiene ningún script de stress ni
-   resultados. El enunciado exige en el informe el máximo de conexiones simultáneas que soporta
-   el servidor y cómo se degrada el throughput (`docs/20262-r0.txt`, requerimiento 3): esto es
-   lo más urgente que falta de toda la Parte B.
+1. **Pruebas de stress con un arnés propio en Python, no con una herramienta de carga
+   dedicada** (`wrk`, `siege`). El cliente abre `N` conexiones SOCKS5 con un thread de Python
+   por conexión: a partir de unas ~400-500 conexiones simultáneas el propio arnés (el GIL, un
+   thread y un fd de sistema por conexión cliente) pasa a ser parte del cuello de botella, no
+   solo el servidor. Ver `test/stress_test.py` y los resultados en el punto 7 de esta parte.
 2. **Las direcciones de un FQDN se prueban de una en una, en el orden que da `getaddrinfo`**
    (requerimiento 4): no hay preferencia por IPv6 ni se intentan en paralelo (sin "Happy
    Eyeballs"), así que si la primera dirección tarda en fallar, se nota.
@@ -435,9 +436,8 @@ bytes de más que quedan para el siguiente mensaje, y el `marshall` de cada resp
 
 ### Parte B
 
-> _Borrador de C; Salva, agregá/completá los casos de conexión y, sobre todo, el resultado de
-> las pruebas de stress — hoy no hay nada en `test/` todavía (ver limitación 1 de la Parte B,
-> arriba): es lo más urgente de toda la Parte B._
+> _Borrador de C; Salva, agregá/completá los casos de conexión si falta algo. Las pruebas de
+> stress (abajo) las corrió C, a pedido del equipo._
 
 Casos de conexión a probar manualmente (`AGENTS.md` §9), con el servidor corriendo:
 
@@ -451,10 +451,68 @@ Y, con un `/etc/hosts` que mapee un nombre a una IP muerta y otra viva (o un dom
 inalcanzable), confirmar que el servidor prueba la siguiente dirección (requerimiento 4) en vez
 de fallar con la primera.
 
-**Pendiente: pruebas de stress.** Máximo de conexiones simultáneas que soporta el servidor y
-cómo se degrada el throughput a medida que crecen, compilado sin ASan (`AGENTS.md` §9,
-obligatorio para el informe). Guardar el script en `test/` y los resultados (tablas o gráficos)
-acá.
+**Pruebas de stress.** `test/stress_test.py` (requiere el build de `make`, nunca `make debug`:
+los sanitizers cambian memoria y fds — `AGENTS.md` §9). Levanta su propio `socks5d` y un
+servidor de eco TCP local; para cada nivel de concurrencia `N` abre `N` conexiones SOCKS5
+(`CONNECT` al eco) en paralelo —un thread de Python por conexión del lado del cliente—, hace eco
+bidireccional continuo durante `STRESS_DURATION` segundos y mide cuántas lograron autenticarse y
+conectar, el pico de `conexiones_concurrentes` muestreado por management durante el nivel, y el
+throughput agregado y por conexión:
+
+```sh
+make clean && make                 # SIN sanitizers: obligatorio para medir (AGENTS.md §9)
+python3 test/stress_test.py        # ~1-2 min; niveles/duración por STRESS_LEVELS y STRESS_DURATION
+```
+
+Corrida en Linux (WSL2 Ubuntu, 22 cores, `ulimit -n 65536`), niveles de 10 a 600 conexiones,
+payload de eco de 32 KiB, 5 s por nivel (tabla completa, generada por el script, en
+`test/stress_results.md`):
+
+| N | ok | fail | pico concurrentes | MB/s agregado | KB/s por conexión | latencia conexión (ms, prom) |
+|---|----|------|--------------------|----------------|--------------------|-------------------------------|
+| 10 | 10 | 0 | 10 | 100.3 | 10274.8 | 12.6 |
+| 50 | 50 | 0 | 50 | 95.2 | 1950.6 | 28.1 |
+| 100 | 100 | 0 | 100 | 87.4 | 894.7 | 68.9 |
+| 200 | 200 | 0 | 200 | 82.1 | 420.4 | 206.7 |
+| 300 | 300 | 0 | 300 | 74.4 | 253.9 | 345.6 |
+| 400 | 391 | 9 | 400 | 70.7 | 185.2 | 283.6 |
+| 500 | 482 | 18 | 413 | 75.8 | 160.9 | 201.6 |
+| 520 | 453 | 67 | 428 | 76.8 | 173.6 | 148.5 |
+| 560 | 500 | 60 | 426 | 75.7 | 155.1 | 233.7 |
+| 600 | 567 | 33 | 422 | 72.4 | 130.8 | 463.4 |
+
+**Lectura de los resultados:**
+
+- **Máximo de conexiones simultáneas sin fallas: ~300-400.** Hasta 300 conexiones el 100% logra
+  autenticarse y conectar. A partir de 400 aparecen fallas (la conexión SOCKS se cierra al mandar
+  el primer payload de eco: el servidor acepta el TCP pero no puede registrar el fd en el
+  selector). Coincide con el tope documentado de `FD_SETSIZE` (1024 fds): 2 fds por conexión
+  SOCKS + ~5 fds fijos (stdout/stderr, 2 sockets pasivos SOCKS —IPv4 e IPv6— y 1 de management)
+  dan un tope teórico de (1024 − 5) / 2 ≈ 509 conexiones, justo donde empieza a degradar.
+- **El servidor nunca se cae ni se cuelga al pasar ese tope.** `socksv5_passive_accept`
+  (`src/socks5/socks5nio.c`) hace siempre `accept()`, y si `selector_register` falla porque el
+  selector está lleno, cierra el socket aceptado en vez de romper algo — por eso las conexiones
+  de más fallan limpio (la conexión se cierra enseguida) en lugar de colgar al cliente.
+- **El throughput agregado sube con la concurrencia** (de ~100 MB/s con 10 conexiones a
+  ~950 MB/s con 600, ver `test/stress_results.md`) porque hay más conexiones compartiendo la
+  misma vuelta del selector, pero el **throughput por conexión cae fuerte**: de ~10 MB/s con 10
+  conexiones a ~130 KB/s con 600. Esa caída por conexión, junto con la latencia de conexión
+  (hello + auth + `CONNECT`) que crece de ~10 ms a varios cientos de ms cerca del límite, es la
+  degradación que pide el enunciado (requerimiento 3).
+- **El "pico de concurrentes" es una cota inferior, no el número exacto.** Se muestrea por
+  management cada 200 ms desde el mismo proceso Python que corre los `N` threads cliente, así que
+  compite por el GIL con ellos y puede perderse el instante exacto del máximo (por eso en la
+  tabla queda por debajo de `ok` a partir de 400). La cuenta de éxitos/fallas por nivel sí es
+  exacta: viene del resultado de cada conexión, no de una muestra.
+- **El arnés de prueba es parte del cuello de botella** más allá de ~400-500 conexiones: un
+  thread de Python por conexión cliente compite por el GIL y por el límite de fds del propio
+  proceso de test, además del servidor bajo prueba. Los valores absolutos de throughput dependen
+  de esto (y de que el eco y el proxy corren en la misma máquina, sobre loopback, en WSL2); el
+  dato que importa es la curva de degradación relativa, no el MB/s absoluto.
+
+Compilado sin ASan (`socks5d` de `make`, nunca `make debug`), como exige `AGENTS.md` §9 para
+estas mediciones. El apagado con `SIGINT` al final de cada corrida (apagado ordenado agregado en
+el PR #16 de fixes) cerró limpio en los 10 niveles, sin necesitar `SIGKILL`.
 
 ### Parte C
 

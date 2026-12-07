@@ -1,4 +1,4 @@
-.PHONY: all clean test debug smoke
+.PHONY: all clean test debug smoke stress
 
 CC      = gcc
 # Build de entrega: optimizado y sin símbolos de debug. `make debug` cambia OPTFLAGS por
@@ -167,3 +167,9 @@ clean:
 smoke: all
 	bash test/mgmt_smoke.sh
 	python3 test/timeouts_smoke.py
+
+# ── Prueba de stress (conexiones concurrentes y degradación de throughput) ───────
+# NO corre con `make debug`: los sanitizers cambian memoria y fds (AGENTS.md §9). Tarda
+# ~1-2 min; niveles y duración configurables con STRESS_LEVELS/STRESS_DURATION.
+stress: all
+	python3 test/stress_test.py
