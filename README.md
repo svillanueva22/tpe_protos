@@ -90,7 +90,6 @@ curl -v --socks5-hostname usuario:clave@127.0.0.1:1080 http://example.com/
 | `-a <user>:<pass>` | administrador de management | `admin:admin`, solo si management escucha en loopback |
 | `-u <user>:<pass>` | usuario del proxy (se puede repetir, hasta 10) | |
 | `-A <archivo>` | archivo del access log; si no se puede abrir, el servidor no arranca | `access.log` en el directorio actual |
-| `-N` | deshabilita los disectores (sniffer de credenciales) | habilitados |
 
 Si management escucha en una dirección que no es loopback, `-a` es obligatorio. Con el
 administrador por defecto el servidor avisa en el log de arranque que conviene cambiarlo.
@@ -123,7 +122,7 @@ Ejemplos (con el servidor corriendo con el administrador por defecto):
 
 El protocolo está documentado en
 `docs/rfc-monitoreo.txt`. Claves de `config`: `connect_timeout`, `idle_timeout`,
-`max_connections`, `sniffer`, `log_level`.
+`max_connections`, `log_level`.
 
 ## Access log
 
