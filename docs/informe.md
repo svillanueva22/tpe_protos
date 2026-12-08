@@ -1,24 +1,14 @@
 # Informe — Proxy SOCKSv5
 
 **Protocolos de Comunicación 2026/2 — ITBA — Grupo 14**
-Salvador Fernando Villanueva, Manuel Blacker, Beltran Lanusse, Santiago Fernandez Pacheco.
-
-> **Cómo se completa este archivo.** Las 11 secciones están en el orden que fija el enunciado
-> (`docs/20262-r0.txt`). Cada sección dice quién la escribe. Las secciones compartidas (3, 4, 5, 7,
-> 9, 10, 11) tienen un subtítulo por parte: **cada uno edita solo el suyo**, así git no genera
-> conflictos. Lo que dice `_PENDIENTE (Parte X)_` falta escribirlo. Antes de entregar se borra
-> este recuadro y se revisa que no quede ningún `PENDIENTE`.
->
-> Partes: **A** = máquina de estados SOCKS, parsers de hello/auth/request. **B** = resolución,
-> `connect` al origen y relay. **C** = usuarios, métricas, configuración, access log, sniffer,
-> `main.c`, `args.c`, `Makefile`, README. **D** = protocolo de management y `mgmt-client`.
+Manuel Blacker, Santiago Fernandez Pacheco, Beltran Lanusse y Salvador Villanueva, .
 
 ---
 
 ## 1. Índice
 
 1. [Índice](#1-índice)
-2. [Descripción detallada de los protocolos y aplicaciones](#2-descripción-detallada-de-los-protocolos-y-aplicaciones)
+2. [Descripción de los protocolos y aplicaciones](#2-descripción-detallada-de-los-protocolos-y-aplicaciones)
 3. [Problemas encontrados durante el diseño y la implementación](#3-problemas-encontrados-durante-el-diseño-y-la-implementación)
 4. [Limitaciones de la aplicación](#4-limitaciones-de-la-aplicación)
 5. [Posibles extensiones](#5-posibles-extensiones)
@@ -29,23 +19,15 @@ Salvador Fernando Villanueva, Manuel Blacker, Beltran Lanusse, Santiago Fernande
 10. [Ejemplos de configuración y monitoreo](#10-ejemplos-de-configuración-y-monitoreo)
 11. [Documento de diseño del proyecto](#11-documento-de-diseño-del-proyecto)
 
-Materiales relacionados (ubicación completa en el `README.md`): protocolo de management en
-`docs/mgmt-rfc.txt`; decisiones de la Parte C en `docs/decisiones-parte-c.md`; enunciado en
-`docs/20262-r0.txt`.
-
 ---
 
-## 2. Descripción detallada de los protocolos y aplicaciones
+## 2. Descripción de los protocolos y aplicaciones
 
-Dos aplicaciones: el servidor **`socks5d`** (proxy SOCKSv5 más servidor de management) y el cliente
+Dos aplicaciones: el servidor **`socks5d`** (proxy SOCKSv5 + management) y su cliente
 **`mgmt-client`**. Tres protocolos: SOCKSv5, la autenticación usuario/contraseña de SOCKS y el
-protocolo de management propio.
+protocolo de management implementado.
 
-### 2.1 SOCKSv5 y autenticación RFC 1929 (Parte A)
-
-> _Borrador de C a partir del código (`src/socks5/hello.*`, `auth.*`, `request.*`): revisen,
-> corrijan y agreguen lo que les parezca (sobre todo lo que no se ve leyendo el código, como
-> decisiones de diseño que tomaron y problemas que vivieron) antes de la defensa._
+### 2.1 SOCKSv5 y autenticación RFC 1929
 
 El handshake de una conexión tiene tres mensajes, cada uno con su propio parser incremental
 (`*_parser_init`, `*_parser_feed(byte)`, `*_is_done`, `*_error`, `*_close`), alimentado byte a
@@ -81,10 +63,7 @@ las métricas antes de mandar la respuesta: decisión D4 de la Parte C).
 (RFC 1929). Todos se prueban alimentados byte a byte en `test/hello_test.c`, `auth_test.c` y
 `request_test.c`, con mensajes válidos e inválidos.
 
-### 2.2 Conexión al origen y relay (Parte B)
-
-> _Borrador de C a partir del código (`src/socks5/resolv.*`, `connecting.*`, `copy.*`): revisen
-> y agreguen lo que les parezca antes de la defensa._
+### 2.2 Conexión al origen y relay 
 
 **Resolución de nombres (`resolv.c`).** Si el `ATYP` del request es `DOMAINNAME`, `resolv_init`
 lanza un thread (`pthread_create`, detached) que corre `getaddrinfo(nombre, puerto, …)` con
@@ -95,7 +74,7 @@ interés `OP_NOOP` mientras tanto. El thread solo escribe su propio resultado
 referencia (`socks5_ref`) antes de lanzar el thread para que no se libere si el cliente se cae
 mientras se resuelve; `resolv_block_ready` la desreferencia al volver.
 
-**`connect()` no bloqueante y reintento (`connecting.c`, requerimiento 4).** Si el `ATYP` ya era
+**`connect()` no bloqueante y reintento (`connecting.c`).** Si el `ATYP` ya era
 una IP literal, `connecting_start` arma un único `addrinfo` con `getaddrinfo` numérico
 (`AI_NUMERICHOST`); si fue un FQDN, `connecting_try_next` ya tiene la lista que devolvió
 `getaddrinfo`. Por cada dirección: `socket` + `selector_fd_set_nio` (no bloqueante) + `connect`.
@@ -123,12 +102,7 @@ métricas de bytes (`metrics_bytes`, Parte C) en el sentido que corresponde.
 límite del requerimiento 1), con contador de referencias (`references`): lo referencian el fd
 del cliente, el fd de origen y, mientras corre, el thread de resolución.
 
-### 2.3 Protocolo de management y `mgmt-client` (Parte D)
-
-> _Borrador de C a partir del código (`src/mgmt/mgmt.c`, `mgmt_parse.c`, `src-client/`): revisen
-> y agreguen lo que les parezca (sobre todo el porqué de las decisiones de diseño) antes de la
-> defensa. El documento completo y detallado, estilo RFC, es `docs/mgmt-rfc.txt`; esto es un
-> resumen para el informe._
+### 2.3 Protocolo de management y `mgmt-client` 
 
 Protocolo de texto sobre TCP, un comando por línea terminada en `\n`, atendido por el mismo
 selector que SOCKS (su propio `fd_handler`, sin bloquear). Al aceptar la conexión el servidor
@@ -152,7 +126,7 @@ comandos (`metrics`, `accesslog [n]`, `users list/add/del/passwd`, `config get/s
 correspondiente. Distingue con el código de salida si el fallo fue de red, de autenticación, del
 servidor o de uso (`EXIT_CONN_ERROR`, `EXIT_AUTH_ERROR`, `EXIT_SERVER_ERROR`, `EXIT_USAGE_ERROR`).
 
-### 2.4 Access log, métricas, usuarios y configuración (Parte C)
+### 2.4 Access log, métricas, usuarios y configuración 
 
 El servidor mantiene tres estados globales con API explícita y un registro de accesos:
 
@@ -200,17 +174,6 @@ El servidor mantiene tres estados globales con API explícita y un registro de a
 
 ## 3. Problemas encontrados durante el diseño y la implementación
 
-### Parte A
-
-_PENDIENTE (Parte A)._
-
-### Parte B
-
-> _Borrador de C a partir de los comentarios `// FIX:` que dejó B en el código (regla 6 de
-> `AGENTS.md`: corregir algo del esqueleto de la cátedra se marca así, con el motivo). Salva,
-> agregá el resto de lo que te acuerdes (sobre todo nada quedó en comentarios: cómo decidiste
-> probar las direcciones de un FQDN en orden, timeouts del kernel al not conectar, etc.)._
-
 - **El pool de conexiones no restaba el contador al reusar una.** El esqueleto de la cátedra
   sacaba una `struct socks5` del pool de reuso sin decrementar `pool_size`, así que el conteo de
   libres quedaba mal y, con el tiempo, el pool se habría quedado "lleno" de forma incorrecta
@@ -228,8 +191,6 @@ _PENDIENTE (Parte A)._
   entonces ya lo había pisado otra llamada. Se corrigió guardando el error en la conexión
   (`s->origin_err`) apenas falla cada intento (`connecting.c`; fix cruzado con la Parte C, que lo
   encontró probando los códigos `REP`).
-
-### Parte C
 
 - **Límite de `select()`.** El selector de la cátedra usa `select()`, con tope `FD_SETSIZE` = 1024.
   Cada conexión SOCKS usa 2 fds (cliente y origen), más los sockets pasivos de SOCKS y de management.
@@ -260,17 +221,9 @@ _PENDIENTE (Parte A)._
   `clock_gettime`, etc.): se compila con `-D_POSIX_C_SOURCE=200112L`. `strnlen` queda oculta con
   ese valor, y se usó `memchr`. La macro `log()` de `logger.h` choca con `log()` de `<math.h>`.
 
-### Parte D
-
-_PENDIENTE (Parte D)._
-
 ---
 
 ## 4. Limitaciones de la aplicación
-
-### Parte A
-
-> _Borrador de C a partir del código; Beltrán, agregá/corregí lo que te parezca._
 
 1. **Un solo método de autenticación.** El servidor solo acepta `0x02` (usuario/contraseña);
    no implementa `GSSAPI` (`0x01`) ni ningún otro método de RFC 1928. Es a propósito: el
@@ -285,106 +238,80 @@ _PENDIENTE (Parte D)._
    depende de la versión que el cliente dice hablar, que es justo la que no se entiende).
 4. **`DOMAINNAME` tope 255 bytes**, por el campo de 1 byte de largo que define RFC 1928; no es
    un problema en la práctica (un FQDN válido no llega a esa longitud).
-
-### Parte B
-
-> _Borrador de C a partir del código; Salva, agregá/corregí lo que te parezca (sobre todo el
-> máximo de conexiones medido abajo: hoy no hay ningún número todavía)._
-
-1. **Pruebas de stress sin hacer todavía.** `test/` no tiene ningún script de stress ni
+5. **Pruebas de stress sin hacer todavía.** `test/` no tiene ningún script de stress ni
    resultados. El enunciado exige en el informe el máximo de conexiones simultáneas que soporta
    el servidor y cómo se degrada el throughput (`docs/20262-r0.txt`, requerimiento 3): esto es
    lo más urgente que falta de toda la Parte B.
-2. **Las direcciones de un FQDN se prueban de una en una, en el orden que da `getaddrinfo`**
+6. **Las direcciones de un FQDN se prueban de una en una, en el orden que da `getaddrinfo`**
    (requerimiento 4): no hay preferencia por IPv6 ni se intentan en paralelo (sin "Happy
    Eyeballs"), así que si la primera dirección tarda en fallar, se nota.
-3. **Un `connect()` con una IP literal no pasa por el thread de resolución**: usa `getaddrinfo`
+7. **Un `connect()` con una IP literal no pasa por el thread de resolución**: usa `getaddrinfo`
    con `AI_NUMERICHOST` en el mismo thread del selector. Es sincrónico, pero solo formatea la
    dirección (no resuelve nada por red), así que no bloquea de verdad.
-
-### Parte C
-
-1. **Máximo de conexiones.** El tope es `FD_SETSIZE` (1024 fds) y el servidor acepta hasta 500
+8. **Máximo de conexiones.** El tope es `FD_SETSIZE` (1024 fds) y el servidor acepta hasta 500
    conexiones SOCKS simultáneas (2 fds cada una).
-2. **El access log puede bloquear.** Se escribe con un buffer y un volcado por vuelta del
+9. **El access log puede bloquear.** Se escribe con un buffer y un volcado por vuelta del
    selector. Escribir a un archivo regular casi nunca bloquea, pero no está garantizado: un disco
    o un NFS colgado frenaría al selector (decisión D1).
-3. **Pérdida ante `kill -9`.** Lo que esté en el buffer del log (a lo sumo una vuelta del
+10. **Pérdida ante `kill -9`.** Lo que esté en el buffer del log (a lo sumo una vuelta del
    selector, que despierta al menos una vez por segundo) se pierde si el proceso muere sin cerrar
    limpio. Con `SIGINT`/`SIGTERM` se vuelca todo.
-4. **El log lo puede inflar un anónimo.** Los intentos de autenticación fallidos generan líneas
+11. **El log lo puede inflar un anónimo.** Los intentos de autenticación fallidos generan líneas
    sin que el atacante esté autenticado, y no hay límite de tasa. El tamaño de cada línea sí está
    acotado.
-5. **`user=` puede contener una contraseña** si alguien la escribió en el campo de usuario. Se
+12. **`user=` puede contener una contraseña** si alguien la escribió en el campo de usuario. Se
    trunca y se limpia, pero ese dato queda en el archivo (decisión D3).
-6. **Sin rotación.** El archivo se abre al arrancar con `-A` y no se reabre en runtime.
-7. **Datos volátiles.** Métricas y usuarios viven solo en memoria: se pierden al reiniciar. Los
+13. **Sin rotación.** El archivo se abre al arrancar con `-A` y no se reabre en runtime.
+14. **Datos volátiles.** Métricas y usuarios viven solo en memoria: se pierden al reiniciar. Los
    usuarios dados de alta por management no se guardan; al arrancar se vuelve a los de `-u`.
-8. **Credenciales de management.** `-a user:pass` (igual que `-u`) queda visible en `argv`
+15. **Credenciales de management.** `-a user:pass` (igual que `-u`) queda visible en `argv`
    (`ps`), y el protocolo viaja en texto plano: se asume una interfaz de confianza. Por eso, sin
    `-a`, el servidor solo arranca con el administrador por defecto si management escucha en
    loopback (decisión D8). `::ffff:127.0.0.1` no se considera loopback.
-9. **Tope de usuarios.** 64 en la tabla; `-u` admite 10.
-10. **Timeouts.** La resolución de nombres no tiene timeout propio (la acota el resolver de libc);
+16. **Tope de usuarios.** 64 en la tabla; `-u` admite 10.
+17. **Timeouts.** La resolución de nombres no tiene timeout propio (la acota el resolver de libc);
     las conexiones de management no tienen timeout de inactividad; la granularidad es de 1
     segundo (un timeout de `N` s corta entre `N` y `N + 1`). El `idle_timeout` por defecto de 300
     s corta sesiones largas y quietas, y se sube o se desactiva (`0`) por management.
-11. **Sin contrapresión en management.** Un cliente que manda muchos comandos sin leer las
+18. **Sin contrapresión en management.** Un cliente que manda muchos comandos sin leer las
     respuestas puede llenar el buffer de salida de su conexión; hoy se trunca con un log de
     error en vez de frenarlo (decisión D9).
-12. **Una IP no identifica un sitio.** Con CDNs o hosting compartido muchos sitios comparten IP;
+19. **Una IP no identifica un sitio.** Con CDNs o hosting compartido muchos sitios comparten IP;
     por eso el log guarda también el nombre pedido y la hora (decisión D2).
-13. **Sniffer POP3 sin cablear todavía.** La lógica (`pop3_sniffer.c`) está implementada y
+20. **Sniffer POP3 sin cablear todavía.** La lógica (`pop3_sniffer.c`) está implementada y
     probada en aislamiento (decisión D12), pero nadie la llama aún desde `COPY`: falta que la
     Parte B agregue las dos llamadas a `pop3_sniffer_feed`.
-14. **El sniffer no soporta *pipelining*** (varios comandos POP3 sin esperar cada respuesta) ni
+21. **El sniffer no soporta *pipelining*** (varios comandos POP3 sin esperar cada respuesta) ni
     dos intentos de login superpuestos en la misma conexión: asume un comando esperando una
     respuesta por vez, que es como hablan los clientes reales (decisión D12).
-
-### Parte D
-
-> _Borrador de C a partir del código; Manu, agregá/corregí lo que te parezca._
-
-1. **Sin argumentos con espacios.** El protocolo tokeniza por un único espacio y no soporta
-   comillas ni escape (`docs/mgmt-rfc.txt` §3, decisión del grupo): un usuario o contraseña con
+22. **Sin argumentos con espacios.** El protocolo tokeniza por un único espacio y no soporta
+   comillas ni escape (`docs/rfc-monitoreo.txt` §3, decisión del grupo): un usuario o contraseña con
    un espacio adentro (que `users.c`, Parte C, sí permite si se dio de alta con `-u`) no se puede
    pasar por `USERS ADD`/`PASSWD` desde `mgmt-client`.
-2. **Una línea de comando tiene un tope de 256 bytes en total** (`MGMT_LINE_MAX`), no por campo:
+23. **Una línea de comando tiene un tope de 256 bytes en total** (`MGMT_LINE_MAX`), no por campo:
    un `USERS ADD <usuario> <contraseña>` con los dos campos cerca del máximo individual de 255
    bytes (`USERS_CRED_MAX`, Parte C) no entra en una sola línea y se rechaza con
    `ERR INVALID_ARGS línea demasiado larga`, aunque cada campo por separado sería válido.
-3. **Sin contrapresión en la escritura** (ver el punto 11 de la Parte C arriba): un cliente que
+24. **Sin contrapresión en la escritura** (ver el punto 11 de la Parte C arriba): un cliente que
    no lee sus respuestas puede hacer que se trunque la salida de su propia conexión.
-4. **`mgmt-client` no reintenta la conexión** ni tiene modo interactivo: cada invocación hace un
+25. **`mgmt-client` no reintenta la conexión** ni tiene modo interactivo: cada invocación hace un
    subcomando y cierra.
 
 ---
 
 ## 5. Posibles extensiones
 
-### Parte A
-
-> _Borrador de C; Beltrán, agregá/corregí lo que te parezca._
-
 - **Soportar `GSSAPI` (RFC 1961)** u otros métodos de autenticación además de usuario/contraseña.
 - **Responder con un código de error en vez de cerrar en silencio** ante una versión no
   soportada, si se define un formato de error "genérico" independiente de la versión.
 - **Límite de intentos de autenticación por IP**, para que la Parte C no tenga que absorber en
   el access log un volumen ilimitado de `event=auth_fail` (ver punto 4 de la Parte C).
-
-### Parte B
-
-> _Borrador de C; Salva, agregá/corregí lo que te parezca._
-
 - **Resolver y probar direcciones en paralelo** ("Happy Eyeballs", RFC 8305) en vez de agotar
   una por una.
 - **`BIND` y `UDP ASSOCIATE`** (hoy responden `REP 0x07`, no soportados): quedan fuera del
   alcance de este TP pero son la extensión más directa del protocolo.
 - **Timeout propio para la resolución de nombres** (`REQUEST_RESOLV`), hoy acotado solo por el
   resolver de libc (ver punto 10 de las limitaciones de la Parte C).
-
-### Parte C
-
 - **Thread de log.** Un thread que solo escriba el log desde una cola permitiría afirmar que el
   selector nunca se bloquea por el disco. Cambia solo `accesslog.c` (decisión D1).
 - **Rotación de logs** reabriendo el archivo por una señal o un comando de management.
@@ -397,13 +324,8 @@ _PENDIENTE (Parte D)._
 - **Límite de tasa** para intentos de autenticación fallidos.
 - **Cifrado del canal de management** (TLS) en lugar de confiar en la red.
 - **Hora local con offset** en el access log (hoy UTC).
-
-### Parte D
-
-> _Borrador de C; Manu, agregá/corregí lo que te parezca._
-
 - **Cifrado del canal** (TLS), para no mandar las credenciales del administrador en texto
-  plano (ver la sección de seguridad de `docs/mgmt-rfc.txt`).
+  plano (ver la sección de seguridad de `docs/rfc-monitoreo.txt`).
 - **Comillas o escape para argumentos con espacios** en `USERS ADD`/`PASSWD` (ver limitación 1
   arriba), si se necesitan usuarios con espacios desde `mgmt-client`.
 - **Modo interactivo o un REPL** en `mgmt-client`, para no reconectar y re-autenticar en cada
@@ -421,23 +343,11 @@ _PENDIENTE (Parte C; se escribe al final, cuando todas las demás secciones est�
 
 ## 7. Ejemplos de prueba
 
-### Parte A
-
-> _Borrador de C a partir de los tests existentes; Beltrán, agregá el detalle de cómo probaste
-> mensajes partidos de a 1 byte con un cliente real (`AGENTS.md` §9), si lo hiciste aparte de
-> los unitarios._
-
 `test/hello_test.c` (6 casos), `test/auth_test.c` (8) y `test/request_test.c` (12) prueban cada
 parser con Check: mensaje válido alimentado de a 1 byte, `NMETHODS`/`ULEN`/`PLEN` en los bordes
 (0, máximo), versión no soportada, `ATYP` no soportado, `FQDN` vacío o en el largo máximo (255),
 bytes de más que quedan para el siguiente mensaje, y el `marshall` de cada respuesta. Corren con
 `make test`.
-
-### Parte B
-
-> _Borrador de C; Salva, agregá/completá los casos de conexión y, sobre todo, el resultado de
-> las pruebas de stress — hoy no hay nada en `test/` todavía (ver limitación 1 de la Parte B,
-> arriba): es lo más urgente de toda la Parte B._
 
 Casos de conexión a probar manualmente (`AGENTS.md` §9), con el servidor corriendo:
 
@@ -455,8 +365,6 @@ de fallar con la primera.
 cómo se degrada el throughput a medida que crecen, compilado sin ASan (`AGENTS.md` §9,
 obligatorio para el informe). Guardar el script en `test/` y los resultados (tablas o gráficos)
 acá.
-
-### Parte C
 
 **Tests unitarios.** `make test` compila y corre todos los `test/*_test.c` con Check (16 suites:
 6 de la cátedra y 10 de las partes: hello, auth, request, usuarios, métricas, configuración,
@@ -499,11 +407,6 @@ reemplaza al primero, un nombre más largo que el buffer interno (se descarta si
 intento siguiente) y que `pop3_sniffer_feed` no hace nada si no se inicializó. `test/accesslog_test.c`
 prueba el formato de la línea `event=pop3_capture`. _Falta la prueba de punta a punta contra un
 servidor POP3 real: depende de que la Parte B cablee el sniffer en `COPY`._
-
-### Parte D
-
-> _Borrador de C (la sesión de ejemplo es la de `docs/mgmt-rfc.txt` §8, que ya escribieron
-> entre todos). Manu, agregá tests o ejemplos propios del parser/`mgmt-client` si tenés._
 
 Sesión de ejemplo a mano, con `nc 127.0.0.1 8080` (o cualquier cliente de texto):
 
@@ -620,6 +523,7 @@ credenciales del administrador, y son obligatorias. Subcomandos: `metrics`, `use
 |-------|---------|-------------|--------|
 | `connect_timeout` | 1 a 300 (segundos) | 10 | Tiempo máximo del `connect()` al origen **por cada dirección**. Si vence se prueba la siguiente; si no quedan, `REP 0x06`. Se aplica también a los `connect()` en curso. |
 | `idle_timeout` | 0 a 86400 (segundos) | 300 | Se cierra la conexión SOCKS sin tráfico por ese tiempo; `0` = nunca. No cuenta durante la resolución ni el `connect()`. |
+| `max_connections` | entero >= 0 | 500 | Máximo de conexiones SOCKS simultáneas; `0` = sin límite. Las conexiones nuevas que superen el límite se rechazan de inmediato. |
 | `sniffer` | `on` / `off` | `on` (salvo `-N`) | Activa o desactiva el sniffer de credenciales POP3. |
 | `log_level` | `DEBUG` / `INFO` / `ERROR` / `FATAL` | `INFO` | Nivel mínimo del log de depuración (stderr). |
 
@@ -635,12 +539,6 @@ autenticaciones y no se guardan al reiniciar.
 ---
 
 ## 10. Ejemplos de configuración y monitoreo
-
-### Parte A / B
-
-_PENDIENTE si corresponde._
-
-### Parte C
 
 Levantar el servidor con dos usuarios, un administrador propio y el log en otra ruta:
 
@@ -672,13 +570,8 @@ grep 'event=auth_fail' access.log        # intentos de autenticación fallidos
 grep -v 'rep=0x00' access.log            # requests que fallaron
 ```
 
-### Parte D
-
-> _Borrador de C; Manu, agregá lo que te parezca (la sesión de ejemplo del protocolo ya está
-> en la sección 7)._
-
-Además de lo que ya administra la Parte C (usuarios, timeouts), por management también se
-activa o desactiva el sniffer POP3 y se cambia el nivel del log de depuración:
+Además de la administración de usuarios y timeouts, management también permite configura
+el sniffer POP3 y cambiar el nivel del log de debuggeo:
 
 ```sh
 ./mgmt-client -u admin -p admin config get sniffer
@@ -712,10 +605,7 @@ main → parse_args → config/users/metrics/mgmt/accesslog init
      → SIGINT/SIGTERM → cierre ordenado (se vuelca el log, se liberan pools)
 ```
 
-### 11.2 Arquitectura no bloqueante, máquina de estados y parsers (Partes A y B)
-
-> _Borrador de C a partir del código; Beltrán y Salva, agreguen/corrijan lo que les parezca
-> (sobre todo las decisiones que tomaron que no se ven leyendo el código solo)._
+### 11.2 Arquitectura no bloqueante, máquina de estados y parsers
 
 **Máquina de estados.** Cada conexión SOCKS es un `struct socks5` (ver 11.4) más una
 `state_machine` (`src/lib/stm.c`, de la cátedra) atada a una tabla fija de estados
@@ -766,8 +656,7 @@ le hace `shutdown(SHUT_WR)` al otro en cuanto termina de vaciarle lo que le qued
 (half-close); la conexión se da por terminada cuando los dos sentidos quedan sin nada que leer
 ni escribir.
 
-### 11.3 Protocolo de management (Parte D)
-
+### 11.3 Protocolo de management 
 > _Borrador de C a partir del código; Manu, agregá/corregí lo que te parezca (sobre todo por
 > qué se eligió texto sobre binario y TCP sobre UDP, que fue una decisión del grupo)._
 
@@ -790,7 +679,7 @@ una sola cosa por invocación), manda `AUTH` con lo que vino por `-u`/`-p`, trad
 subcomando elegido a un único comando del protocolo y lee la respuesta (sabe de antemano, según
 qué subcomando mandó, si tiene que esperar un listado multilínea o una sola línea).
 
-### 11.4 Estado del servidor, logs y timeouts (Parte C)
+### 11.4 Estado del servidor, logs y timeouts 
 
 **Módulos y límites.** Los estados globales viven en módulos con API explícita, sin `extern`
 sueltos:

@@ -38,8 +38,7 @@ SOCKS5_SRCS = \
     src/socks5/request.c     \
     src/socks5/resolv.c      \
     src/socks5/connecting.c  \
-    src/socks5/copy.c        \
-    src/socks5/pop3_sniffer.c
+    src/socks5/copy.c
 
 MGMT_SRCS = \
     src/mgmt/mgmt.c       \

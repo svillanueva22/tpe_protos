@@ -128,7 +128,7 @@ main(const int argc, char **argv) {
     parse_args(argc, argv, &args);
 
     // Estado global: tiene que estar inicializado antes de aceptar la primera conexión
-    config_init(args.disectors_enabled);
+    config_init();
     users_init();
     metrics_init();
     mgmt_init(args.admin.name, args.admin.pass);

@@ -4,24 +4,15 @@
 #include "config.h"
 
 START_TEST (test_defaults) {
-    config_init(true);
+    config_init();
     const struct config *c = config_get();
     ck_assert_uint_eq(c->connect_timeout_s, CONFIG_DEFAULT_CONNECT_TIMEOUT_S);
     ck_assert_uint_eq(c->idle_timeout_s, CONFIG_DEFAULT_IDLE_TIMEOUT_S);
-    ck_assert(c->sniffer_enabled);
-}
-END_TEST
-
-START_TEST (test_sniffer_follows_command_line) {
-    config_init(false);  // -N
-    ck_assert(!config_get()->sniffer_enabled);
-    config_set_sniffer(true);
-    ck_assert(config_get()->sniffer_enabled);
 }
 END_TEST
 
 START_TEST (test_timeouts_range) {
-    config_init(true);
+    config_init();
     ck_assert(config_set_connect_timeout(30));
     ck_assert_uint_eq(config_get()->connect_timeout_s, 30);
     ck_assert(!config_set_connect_timeout(0));   // un connect sin tiempo no tiene sentido
@@ -36,7 +27,7 @@ START_TEST (test_timeouts_range) {
 END_TEST
 
 START_TEST (test_log_level) {
-    config_init(true);
+    config_init();
     ck_assert(config_set_log_level(ERROR));
     ck_assert_int_eq(config_get()->log_level, ERROR);
     ck_assert_int_eq(current_level, ERROR);  // cambia el nivel global del logger
@@ -46,22 +37,17 @@ START_TEST (test_log_level) {
 END_TEST
 
 START_TEST (test_get_str_defaults) {
-    config_init(true);
+    config_init();
     char v[32];
     ck_assert_int_eq(config_get_str("connect_timeout", v, sizeof(v)), CONFIG_STR_OK);
     ck_assert_str_eq(v, "10");
     ck_assert_int_eq(config_get_str("idle_timeout", v, sizeof(v)), CONFIG_STR_OK);
     ck_assert_str_eq(v, "300");
-    ck_assert_int_eq(config_get_str("sniffer", v, sizeof(v)), CONFIG_STR_OK);
-    ck_assert_str_eq(v, "on");
-    config_init(false);
-    ck_assert_int_eq(config_get_str("sniffer", v, sizeof(v)), CONFIG_STR_OK);
-    ck_assert_str_eq(v, "off");
 }
 END_TEST
 
 START_TEST (test_get_str_unknown_key_and_small_buffer) {
-    config_init(true);
+    config_init();
     char v[32];
     ck_assert_int_eq(config_get_str("no_existe", v, sizeof(v)), CONFIG_STR_NOT_FOUND);
     ck_assert_int_eq(config_get_str("CONNECT_TIMEOUT", v, sizeof(v)), CONFIG_STR_NOT_FOUND);  // las claves van en minúsculas
@@ -71,16 +57,12 @@ START_TEST (test_get_str_unknown_key_and_small_buffer) {
 END_TEST
 
 START_TEST (test_set_str_roundtrip) {
-    config_init(true);
+    config_init();
     char v[32];
     ck_assert_int_eq(config_set_str("connect_timeout", "25"), CONFIG_STR_OK);
     ck_assert_uint_eq(config_get()->connect_timeout_s, 25);
     ck_assert_int_eq(config_set_str("idle_timeout", "0"), CONFIG_STR_OK);
     ck_assert_uint_eq(config_get()->idle_timeout_s, 0);
-    ck_assert_int_eq(config_set_str("sniffer", "off"), CONFIG_STR_OK);
-    ck_assert(!config_get()->sniffer_enabled);
-    ck_assert_int_eq(config_set_str("sniffer", "ON"), CONFIG_STR_OK);  // sin distinguir mayúsculas
-    ck_assert(config_get()->sniffer_enabled);
     ck_assert_int_eq(config_set_str("log_level", "error"), CONFIG_STR_OK);
     ck_assert_int_eq(current_level, ERROR);
     ck_assert_int_eq(config_get_str("log_level", v, sizeof(v)), CONFIG_STR_OK);
@@ -89,13 +71,12 @@ START_TEST (test_set_str_roundtrip) {
 END_TEST
 
 START_TEST (test_set_str_rejects_bad_values_without_changing_anything) {
-    config_init(true);
+    config_init();
     const char *bad[][2] = {
         {"connect_timeout", "abc"}, {"connect_timeout", ""}, {"connect_timeout", "-1"}, {"connect_timeout", "+5"},
         {"connect_timeout", " 5"}, {"connect_timeout", "5x"}, {"idle_timeout", "99999999999999999999999"},
         {"connect_timeout", "0"}, {"connect_timeout", "301"}, {"connect_timeout", "4294967306"},
         {"idle_timeout", "86401"},
-        {"sniffer", "maybe"}, {"sniffer", "1"}, {"sniffer", ""},
         {"log_level", "TRACE"}, {"log_level", ""},
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -105,12 +86,11 @@ START_TEST (test_set_str_rejects_bad_values_without_changing_anything) {
     const struct config *c = config_get();
     ck_assert_uint_eq(c->connect_timeout_s, CONFIG_DEFAULT_CONNECT_TIMEOUT_S);
     ck_assert_uint_eq(c->idle_timeout_s, CONFIG_DEFAULT_IDLE_TIMEOUT_S);
-    ck_assert(c->sniffer_enabled);
 }
 END_TEST
 
 START_TEST (test_set_str_unknown_key) {
-    config_init(true);
+    config_init();
     ck_assert_int_eq(config_set_str("no_existe", "1"), CONFIG_STR_NOT_FOUND);
 }
 END_TEST
@@ -120,7 +100,6 @@ config_suite(void) {
     Suite *s = suite_create("config");
     TCase *tc = tcase_create("config");
     tcase_add_test(tc, test_defaults);
-    tcase_add_test(tc, test_sniffer_follows_command_line);
     tcase_add_test(tc, test_timeouts_range);
     tcase_add_test(tc, test_log_level);
     tcase_add_test(tc, test_get_str_defaults);

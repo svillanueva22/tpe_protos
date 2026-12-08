@@ -12,7 +12,6 @@
  *   - connect_timeout_s : de inmediato, también a los connect() que ya están en curso (se lee en cada
  *                         barrido de timeouts de socks5nio.c; ver D10).
  *   - idle_timeout_s    : de inmediato, también a las conexiones existentes; 0 = sin timeout.
- *   - sniffer_enabled   : de inmediato, al próximo dato que pase por COPY.
  *   - log_level         : de inmediato (cambia el nivel global de logger.h).
  */
 
@@ -35,15 +34,11 @@ struct config {
     unsigned     connect_timeout_s;  // segundos para completar el connect al origen
     unsigned     idle_timeout_s;     // segundos sin tráfico antes de cortar; 0 = nunca
     unsigned     max_connections;    // máximo de conexiones SOCKS simultáneas; 0 = sin límite
-    bool         sniffer_enabled;    // disector de credenciales (POP3)
     LOG_LEVEL    log_level;          // nivel mínimo del logger de debug
 };
 
-/**
- * Carga los valores por defecto. `sniffer_enabled` viene de la línea de comandos
- * (`-N` lo deja en false). Llamar una vez al arrancar (y desde los tests).
- */
-void config_init(bool sniffer_enabled);
+/** Carga los valores por defecto. Llamar una vez al arrancar (y desde los tests). */
+void config_init(void);
 
 /** Configuración vigente. Solo lectura: para cambiarla usar los config_set_*. */
 const struct config *config_get(void);
@@ -51,7 +46,6 @@ const struct config *config_get(void);
 /** Los setters devuelven false (y no cambian nada) si el valor está fuera de rango. */
 bool config_set_connect_timeout(unsigned seconds);
 bool config_set_idle_timeout(unsigned seconds);
-void config_set_sniffer(bool enabled);
 bool config_set_log_level(LOG_LEVEL level);
 
 /**
@@ -63,7 +57,6 @@ bool config_set_log_level(LOG_LEVEL level);
  *   connect_timeout  segundos, entero en [CONFIG_CONNECT_TIMEOUT_MIN_S, CONFIG_CONNECT_TIMEOUT_MAX_S]
  *   idle_timeout     segundos, entero en [0, CONFIG_IDLE_TIMEOUT_MAX_S]; 0 = sin timeout
  *   max_connections  entero >= 0; 0 = sin límite
- *   sniffer          on | off
  *   log_level        DEBUG | INFO | ERROR | FATAL
  *
  * Los enteros son solo dígitos decimales (sin signo, espacios ni basura al final). Los

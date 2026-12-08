@@ -6,19 +6,13 @@ Servidor proxy **SOCKSv5** ([RFC 1928]) en C11, single-thread, con I/O no bloque
 multiplexada (`select`), autenticación usuario/contraseña ([RFC 1929]), `CONNECT` a IPv4,
 IPv6 y nombres de dominio, un protocolo propio de monitoreo/configuración y su cliente.
 
-> **Estado:** el servidor SOCKS, el management, las métricas, el access log, los timeouts
-> y el sniffer de credenciales POP3 (requerimiento de la 2ª entrega) están implementados.
-
 ## Dónde está cada cosa
 
 | Material | Ubicación |
 |----------|-----------|
 | Enunciado | `docs/20262-r0.txt` |
 | Guía para agentes de código y requisitos del TP | `AGENTS.md` |
-| Plan del TP y reparto de partes | `docs/plan-tp.md` |
-| Reparto de la Fase 0 | `docs/fase0-reparto.md` |
-| Protocolo de management (documento estilo RFC) | `docs/mgmt-rfc.txt` |
-| Decisiones de diseño de la Parte C (access log, métricas, config, timeouts, …) | `docs/decisiones-parte-c.md` |
+| Protocolo de management (documentación RFC) | `docs/rfc-monitoreo.txt` |
 | Informe | `docs/informe.md` |
 | Código de la cátedra (selector, buffer, parser, stm, …) | `src/lib/` |
 | Utilidades de clase (logger, sockets bloqueantes del cliente) | `src/utils/` |
@@ -68,7 +62,7 @@ Quedan en la **raíz del repo**:
 Los binarios de `make debug` tienen otro nombre a propósito: **las pruebas de stress y de
 rendimiento se hacen siempre con `./socks5d`** (sin sanitizers, que cambian memoria y fds).
 
-## Ejecutar
+## Ejecución
 
 ```sh
 ./socks5d -u usuario:clave
@@ -101,7 +95,7 @@ curl -v --socks5-hostname usuario:clave@127.0.0.1:1080 http://example.com/
 Si management escucha en una dirección que no es loopback, `-a` es obligatorio. Con el
 administrador por defecto el servidor avisa en el log de arranque que conviene cambiarlo.
 
-### Opciones de `mgmt-client`
+### Argumentos de `mgmt-client`
 
 ```sh
 ./mgmt-client [-L addr] [-P port] -u usuario -p password <subcomando> [args...]
@@ -127,9 +121,9 @@ Ejemplos (con el servidor corriendo con el administrador por defecto):
 ./mgmt-client -u admin -p admin config set idle_timeout 60
 ```
 
-El protocolo (también se puede hablar a mano con `nc 127.0.0.1 8080`) está en
-`docs/mgmt-rfc.txt`. Claves de `config`: `connect_timeout`, `idle_timeout`, `sniffer`,
-`log_level`.
+El protocolo está documentado en
+`docs/rfc-monitoreo.txt`. Claves de `config`: `connect_timeout`, `idle_timeout`,
+`max_connections`, `sniffer`, `log_level`.
 
 ## Access log
 
@@ -155,24 +149,12 @@ en `docs/decisiones-parte-c.md`), así que el selector nunca se bloquea por el d
 ## Notas
 
 - El selector usa `select()`, así que el límite es `FD_SETSIZE` (1024 fds). Cada conexión
-  SOCKS usa 2 fds; el servidor acepta hasta 500 conexiones simultáneas. Para llegar ahí
-  subir el límite con `ulimit -n 4096`.
+  SOCKS usa 2 fds; el servidor acepta hasta 500 conexiones simultáneas. 
 - `connect_timeout` (10 s) e `idle_timeout` (300 s) se cambian en runtime por management.
   Un `connect()` que vence responde `REP 0x06`.
-- `SIGPIPE` se ignora en `main`; `MSG_NOSIGNAL` queda en `0` donde no existe (macOS).
+- `SIGPIPE` se ignora en `main`.
 
-## Autores y licencia
+## Autores del TPE
 
-**Grupo 14** — Protocolos de Comunicación 2026/2, ITBA:
-Salvador Fernando Villanueva, Manuel Blacker, Beltran Lanusse y Santiago Fernandez Pacheco.
-
-Licencia MIT (ver `LICENSE`).
-
-## Créditos
-
-Base de código de la cátedra (`src/lib/` y partes de `src/server/`, `src/socks5/`) de
-Juan F. Codagnone — Protocolos de Comunicación, ITBA. Ese código no queda cubierto por la
-licencia MIT del grupo.
-
-[RFC 1928]: https://www.rfc-editor.org/rfc/rfc1928
-[RFC 1929]: https://www.rfc-editor.org/rfc/rfc1929
+**Grupo 14:**
+ Manuel Blacker, Santiago Fernandez Pacheco, Beltran Lanusse y Salvador Villanueva.
