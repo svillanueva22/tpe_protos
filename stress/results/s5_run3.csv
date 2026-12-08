@@ -1,0 +1,4 @@
+idle_timeout_s,n_opened,closed_by_server,avg_close_time_s
+0,50,0,0.0
+10,50,50,10.03
+30,50,50,29.06
