@@ -326,45 +326,6 @@ START_TEST (test_fqdn_is_sanitized) {
 }
 END_TEST
 
-START_TEST (test_pop3_capture_line) {
-    remove(LOG_PATH);
-    ck_assert(accesslog_init(LOG_PATH));
-    accesslog_pop3_capture("alice", "mail.example.com", 110, "bob", "1234");
-    accesslog_close();
-
-    char line[512];
-    ck_assert(read_line(0, line, sizeof(line)));
-    ck_assert_int_eq(line[19], 'Z');
-    ck_assert_ptr_ne(strstr(line, " event=pop3_capture "), NULL);
-    ck_assert_ptr_ne(strstr(line, " user=alice "), NULL);
-    ck_assert_ptr_ne(strstr(line, " dest=mail.example.com:110 "), NULL);
-    ck_assert_ptr_ne(strstr(line, " pop3_user=bob "), NULL);
-    ck_assert_ptr_ne(strstr(line, " pop3_pass=1234\n"), NULL);
-    ck_assert(!read_line(1, line, sizeof(line)));
-}
-END_TEST
-
-START_TEST (test_pop3_capture_defaults_and_sanitizes) {
-    remove(LOG_PATH);
-    ck_assert(accesslog_init(LOG_PATH));
-    // sin usuario del proxy (nadie se autenticó todavía con RFC 1929) y con un
-    // usuario/contraseña POP3 que traen espacios: no pueden partir la línea.
-    accesslog_pop3_capture(NULL, "mail.example.com", 110, "b b", "1 2\n3");
-    accesslog_close();
-
-    char line[512];
-    ck_assert(read_line(0, line, sizeof(line)));
-    ck_assert_ptr_ne(strstr(line, " user=- "), NULL);
-    ck_assert_ptr_ne(strstr(line, " pop3_user=b_b "), NULL);
-    ck_assert_ptr_ne(strstr(line, " pop3_pass=1_2_3\n"), NULL);
-    ck_assert(!read_line(1, line, sizeof(line)));  // sigue siendo una sola línea
-}
-END_TEST
-
-START_TEST (test_pop3_capture_without_init_is_noop) {
-    accesslog_pop3_capture("alice", "mail.example.com", 110, "bob", "1234");
-}
-END_TEST
 
 START_TEST (test_init_fails_on_bad_path) {
     ck_assert(!accesslog_init("/no/existe/este/directorio/access.log"));
@@ -429,14 +390,19 @@ END_TEST
 START_TEST (test_recent_truncates_long_lines) {
     remove(LOG_PATH);
     ck_assert(accesslog_init(LOG_PATH));
-    // pop3_capture con campos largos: la línea pasa los ACCESSLOG_LINE_MAX bytes
+    // accesslog_write con user y fqdn largos: la línea pasa los ACCESSLOG_LINE_MAX bytes
     char user[300];
     memset(user, 'x', sizeof(user) - 1);
     user[sizeof(user) - 1] = '\0';
-    char pass[300];
-    memset(pass, 'y', sizeof(pass) - 1);
-    pass[sizeof(pass) - 1] = '\0';
-    accesslog_pop3_capture(user, "mail.example.com", 110, user, pass);
+    struct request rq;
+    memset(&rq, 0, sizeof(rq));
+    rq.cmd  = SOCKS_CMD_CONNECT;
+    rq.atyp = SOCKS_ATYP_DOMAIN;
+    memset(rq.dest.fqdn, 'a', sizeof(rq.dest.fqdn) - 1);
+    rq.dest.fqdn[sizeof(rq.dest.fqdn) - 1] = '\0';
+    rq.dest_port = htons(80);
+    const struct sockaddr_in sa = client_v4();
+    accesslog_write(user, (const struct sockaddr *)&sa, &rq, NULL, SOCKS_REPLY_SUCCEEDED);
 
     const char *r = accesslog_recent_at(0);
     ck_assert_ptr_ne(r, NULL);
@@ -469,9 +435,6 @@ accesslog_suite(void) {
     tcase_add_test(tc, test_empty_user_is_dash);
     tcase_add_test(tc, test_unknown_atyp_does_not_crash);
     tcase_add_test(tc, test_fqdn_is_sanitized);
-    tcase_add_test(tc, test_pop3_capture_line);
-    tcase_add_test(tc, test_pop3_capture_defaults_and_sanitizes);
-    tcase_add_test(tc, test_pop3_capture_without_init_is_noop);
     tcase_add_test(tc, test_init_fails_on_bad_path);
     tcase_add_test(tc, test_recent_keeps_order);
     tcase_add_test(tc, test_recent_wraps_around);

@@ -116,8 +116,6 @@ Tabla de Contenidos
 
        log_level        nivel de log del servidor. Valores: DEBUG,
                         INFO, ERROR, FATAL. Por defecto: INFO.
-       sniffer          habilita el sniffer de credenciales en texto
-                        plano. Valores: on, off. Por defecto: off.
        max_connections  maximo de conexiones SOCKS simultaneas.
                         Entero >= 0. 0 = sin limite. Por defecto: 500.
        idle_timeout     inactividad maxima por conexion SOCKS, en

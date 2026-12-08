@@ -14,7 +14,7 @@
 // Buffer de stdio del archivo: las líneas se juntan acá y se vuelcan en accesslog_flush().
 #define FILE_BUF_SIZE (16 * 1024)
 
-// Línea completa antes de ir al archivo: entra el peor caso (pop3_capture con 4 campos de 255).
+// Línea completa antes de ir al archivo: dimensionado para el peor caso (request con FQDN largo).
 #define LINE_BUF 2048
 
 static FILE *out = NULL;
@@ -269,36 +269,3 @@ accesslog_auth_fail(const struct sockaddr *client, const char *user, const size_
     emit(line);
 }
 
-void
-accesslog_pop3_capture(const char *proxy_user, const char *dest, const uint16_t dest_port,
-                       const char *pop3_user, const char *pop3_pass) {
-    if (out == NULL) {
-        return;
-    }
-
-    char when[32];
-    format_when(when, sizeof(when));
-
-    char who[USER_BUF];
-    sanitize(who, sizeof(who), proxy_user);
-    if (who[0] == '\0') {
-        snprintf(who, sizeof(who), "-");
-    }
-
-    char d[DEST_BUF];
-    sanitize(d, sizeof(d), dest);
-    if (d[0] == '\0') {
-        snprintf(d, sizeof(d), "-");
-    }
-
-    char pu[USER_BUF];
-    sanitize(pu, sizeof(pu), pop3_user);
-
-    char pp[USER_BUF];
-    sanitize(pp, sizeof(pp), pop3_pass);
-
-    char line[LINE_BUF];
-    snprintf(line, sizeof(line), "%s event=pop3_capture user=%s dest=%s:%u pop3_user=%s pop3_pass=%s",
-             when, who, d, (unsigned) dest_port, pu, pp);
-    emit(line);
-}

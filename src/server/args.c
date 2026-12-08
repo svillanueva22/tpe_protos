@@ -112,7 +112,6 @@ usage(const char* progname, const int status)
             "                    Por defecto admin:admin, solo si management escucha en loopback.\n"
             "   -l <SOCKS addr>  Dirección donde servirá el proxy SOCKS. Por defecto 0.0.0.0 y ::.\n"
             "   -L <conf  addr>  Dirección donde servirá el servicio de management. Por defecto 127.0.0.1.\n"
-            "   -N               Deshabilita los disectores de credenciales.\n"
             "   -p <SOCKS port>  Puerto entrante conexiones SOCKS. Por defecto 1080.\n"
             "   -P <conf port>   Puerto entrante conexiones configuracion. Por defecto 8080.\n"
             "   -u <name>:<pass> Usuario y contraseña de usuario que puede usar el proxy. Hasta 10.\n"
@@ -133,13 +132,11 @@ parse_args(const int argc, char** argv, struct socks5args* args)
     args->mng_addr = "127.0.0.1";
     args->mng_port = 8080;
 
-    args->disectors_enabled = true;
-
     int c;
     args->accesslog_path = ACCESSLOG_DEFAULT_PATH;
 
     bool admin_given = false;
-    while ((c = getopt(argc, argv, "hA:a:l:L:Np:P:u:v")) != -1)
+    while ((c = getopt(argc, argv, "hA:a:l:L:p:P:u:v")) != -1)
     {
         switch (c)
         {
@@ -163,9 +160,6 @@ parse_args(const int argc, char** argv, struct socks5args* args)
             break;
         case 'L':
             args->mng_addr = optarg;
-            break;
-        case 'N':
-            args->disectors_enabled = false;
             break;
         case 'p':
             args->socks_port = port(optarg);
