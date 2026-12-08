@@ -59,6 +59,38 @@ Como método de autenticación se acepta únicamente el método `0x02`
 (USERNAME/PASSWORD, RFC 1929). Si el cliente no ofrece `0x02`, se responde `0xFF`
 (no hay métodos aceptables) y se cierra la conexión, como indica el RFC.
 
+**Negociación y parsers incrementales.** Cada mensaje del handshake tiene su propio parser
+(`hello.c`, `auth.c` y `request.c`). Los tres siguen la misma estructura: un `enum` con los
+estados del mensaje y una función `*_parser_feed(parser, byte)` que procesa **un único byte**
+y avanza de estado. `*_consume(buffer, parser)` le pasa bytes al parser mientras haya en el
+buffer de lectura y el mensaje no haya terminado. Como el estado queda guardado en el struct
+del parser entre una llamada y la siguiente, el mensaje se procesa igual si llega entero, de a
+un byte o cortado en cualquier punto. Los parsers no tienen buffer propio, salvo los campos
+que tienen que armar (usuario, contraseña, FQDN): trabajan sobre los buffers de la conexión.
+Los bytes que sobran después de un mensaje (por ejemplo, el request que el cliente mandó
+pegado al auth) quedan en el buffer para el parser siguiente.
+
+- **HELLO** (`VER NMETHODS METHODS`): por cada método ofrecido se llama a un callback
+  (`on_hello_method`) que solo acepta `0x02`. Aunque el cliente ofrezca `0x00` (sin
+  autenticación), no se acepta, porque el enunciado exige autenticar. `NMETHODS = 0` también
+  termina en `0xFF`.
+- **REQUEST** (`VER CMD RSV ATYP DST.ADDR DST.PORT`): el `CMD` se guarda y se valida recién
+  al terminar el mensaje, así se lee entero y se puede responder `REP 0x07`. Un `ATYP`
+  desconocido corta el parseo y responde `REP 0x08`. Un FQDN de largo 0 responde `REP 0x01`.
+- **Versión inválida**: si `VER` no es `0x05` (hello y request) o `0x01` (auth), el servidor
+  cierra la conexión sin responder, porque el formato de la respuesta depende de la versión
+  que el cliente dice hablar.
+
+La respuesta al request la arma `request_marshall`. Si salió bien, `BND.ADDR` y `BND.PORT`
+son la dirección local del socket hacia el origen (`getsockname`), en IPv4 o IPv6 según
+corresponda. Si hubo un error, van `0.0.0.0:0`.
+
+**Escrituras parciales.** Cada mensaje de respuesta se escribe en `write_buffer` y el fd pasa a
+`OP_WRITE`. El estado `*_WRITE` manda lo que el socket acepte (`send_from_buffer`). Si queda
+algo pendiente, sigue en el mismo estado y espera otra vuelta del selector. Solo cuando el
+buffer se vacía vuelve a `OP_READ` y pasa al estado siguiente. En lecturas y escrituras,
+`EAGAIN`, `EWOULDBLOCK` y `EINTR` significan "volver a esperar", no un error.
+
 **Destinos soportados:**
 
 | Address Type `ATYP` | Implementación |
@@ -100,6 +132,12 @@ Tras la negociación de métodos de autentiación, el servidor verifica las cred
 contra la tabla de usuarios con `users_check` y responde `0x01 0x00` (OK) o 
 `0x01 0x01` (fallo) y cierra la conexión en caso de fallo.
 
+El parser de auth (`VER ULEN UNAME PLEN PASSWD`) rechaza `VER ≠ 0x01` y los largos 0. Guarda
+el largo real de cada campo (`ulen`/`plen`) y `users_check` compara con esos largos y no con
+`strlen`, porque RFC 1929 no prohíbe un byte `0x00` dentro del campo. Al salir del estado
+`AUTH_READ` (`on_departure`), `auth_parser_close` borra la contraseña de memoria. Las auth
+fallidas se cuentan en las métricas y se registran en el access log (`event=auth_fail`).
+
 La tabla de usuarios soporta hasta 10 entradas (definición en `args.h`), cargadas
 al inicio con `-u nombre:clave`. La gestión se realiza con el
 protocolo de management (ver §2.6 y limitación en §4).
@@ -123,13 +161,43 @@ Se mantienen la conexión como dos mitades de dúplex independientes:
 - `cliente -> origen`: buffer `read_buffer`, fds cliente_fd (OP_READ) + origin_fd (OP_WRITE).
 - `cliente <- origen`: buffer `write_buffer`, fds origin_fd (OP_READ) + client_fd (OP_WRITE).
 
-Cada mitad tiene su propia máscara de intereses. Los intereses de cada fd se calculan 
-según el espacio libre en el buffer receptor y los datos pendientes en el buffer emisor.
+**Escritura inmediata.** Después de cada `recv()` exitoso se intenta enseguida el `send()`
+hacia el otro extremo, sin esperar otra vuelta del selector. Solo si esa escritura es parcial o
+devuelve `EAGAIN`, lo que falta queda en el buffer, se suscribe `OP_WRITE` en el otro fd y se
+termina de mandar cuando el selector avise. Así se evita el ciclo
+select → recv → select → send, que agregaba una vuelta del selector por cada bloque de datos.
 
-Cuando uno de los extremos envía EOF, la mitad correspondiente
-desactiva `OP_READ` y, si el buffer del otro lado ya está vacío, se cierra el fd contrario 
-(half-close). El `close()` definitivo se hace al desregistrar el 
-fd del select.
+**Intereses y backpressure.** El interés de cada fd se recalcula después de cada evento a
+partir del estado de la conexión (`copy_update_interest`):
+
+- `OP_READ` mientras ese extremo no haya mandado EOF y quede lugar en el buffer donde se
+  guarda lo que lee. Si el buffer se llena (el otro extremo consume más lento), se deja de leer
+  de ese lado hasta que se libere espacio. Esto es *backpressure*: el proxy nunca acumula más de
+  un buffer (4096 bytes) por sentido.
+- `OP_WRITE` mientras haya datos pendientes de mandarle a ese extremo.
+
+**Half-close.** Cada mitad tiene dos indicadores: `read_closed` (el extremo mandó EOF) y
+`write_closed` (ya se le hizo `shutdown(SHUT_WR)`). Cuando un extremo manda EOF, se deja de leer
+de él y, en cuanto se terminó de entregar al otro extremo todo lo pendiente, se le hace
+`shutdown(SHUT_WR)` al otro extremo. Así le llega el EOF, pero el sentido contrario sigue
+funcionando. Por ejemplo, un cliente que manda su request y cierra su lado de escritura igual
+recibe la respuesta completa. La conexión termina cuando los dos sentidos hicieron `SHUT_WR`.
+Recién ahí se desregistran los dos fds del selector, que es el que hace el `close()`.
+
+### 2.7 Apagado ordenado
+
+`SIGINT` y `SIGTERM` no cortan las conexiones en curso:
+
+1. La **primera señal** desregistra los sockets pasivos (SOCKS IPv4/IPv6 y management), así
+   que no entran conexiones nuevas. El selector sigue funcionando hasta que la cantidad de
+   conexiones SOCKS activas (`socksv5_active_count()`) llega a 0. Recién entonces se liberan
+   el selector, los pools y el access log.
+2. Una **segunda señal** fuerza la salida inmediata.
+
+Las sesiones de management abiertas no frenan el apagado, porque son interactivas y podrían
+retenerlo indefinidamente. Las cierra `selector_destroy` al final. Una conexión SOCKS colgada
+tampoco lo retiene para siempre, porque la corta el `idle_timeout`. Para contar las conexiones
+activas se mantiene una lista doblemente enlazada, que también usa el barrido de timeouts.
 
 ---
 
@@ -146,9 +214,19 @@ del fd a `OP_WRITE`. El auth ya está en el buffer del kernel, pero no pasa al
 buffer de la aplicación hasta no hacer recv. Si el cliente espera la respuesta de 
 auth antes de seguir, ambos lados quedan bloqueados esperándose mutuamente.
 
-Para corregirlo, al entrar a `auth_read_init`, si el buffer de
-lectura ya contiene datos (bytes del auth que vinieron con el hello) se procesan
-sin esperar el próximo ciclo del selector.
+La corrección se hizo en dos pasos:
+
+1. Al terminar de escribir una respuesta, `socksv5_write` revisa si en `read_buffer` quedaron
+   bytes del mensaje siguiente. Si quedaron, los procesa en el momento (`AUTH_READ` o
+   `REQUEST_READ`) sin esperar al selector.
+2. Faltaba un caso: el cliente manda hello + auth + request juntos y **cierra su lado de
+   escritura** (`shutdown(SHUT_WR)`). Los estados de lectura hacían `recv()` antes de mirar el
+   buffer. Ese `recv()` devolvía EOF y se abortaba la conexión, aunque el mensaje ya estuviera
+   entero en memoria. Se agregó `fill_if_empty()`: si en el buffer quedan bytes de un mensaje
+   anterior, se consumen primero, y solo se lee del socket cuando el buffer está vacío. Se
+   aplica en hello, auth y request.
+
+Ver el caso 8 de la sección 7.
 
 ### 3.2 Límite de FD_SETSIZE
 
@@ -172,8 +250,16 @@ access log (`accesslog_write`) incluye el destino de la conexión (`dest_ip`).
 
 ### 3.4 Crecimiento indefinido del pool_size
 
-El código de la cátedra no decrementaba `pool_size` al sacar una entrada del
-pool, lo que hacía que el contador creciera indefinidamente.`.
+El esqueleto de la cátedra (`socks5nio.c`) tenía tres problemas en el manejo del pool de
+`struct socks5`. Los tres se corrigieron y quedaron marcados con `// FIX:`:
+
+- No decrementaba `pool_size` al sacar una entrada del pool, así que el contador crecía
+  indefinidamente y el pool terminaba creyéndose lleno.
+- Solo hacía `freeaddrinfo` de la resolución DNS cuando el struct se liberaba de verdad, y no
+  cuando volvía al pool. Cada reúso perdía la resolución anterior (leak). Ahora se libera
+  siempre que la conexión termina.
+- `socksv5_done` hacía `abort()` si no podía desregistrar un fd. Ahora el fd simplemente se
+  cierra.
 
 ### 3.5 Mezcla de contadores de métricas entre conexiones
 
@@ -183,6 +269,31 @@ Luego, el comando METRICS devolvía ese propio contador, distinto al estado real
 Se eliminó la variable global y se hizo que mgmt consutle directamente metrics_get(&m), 
 teniendo una única fuente de verdad para las métricas del servidor.
 
+### 3.6 Una vuelta extra del selector por cada bloque en COPY
+
+En la primera versión de `COPY`, al leer datos de un extremo solo se activaba `OP_WRITE` en el
+otro y se esperaba otra vuelta del selector para mandarlos. Además, con el buffer lleno quedaba
+activado `OP_READ`, así que el select despertaba sin poder leer nada. Se reescribió `copy.c`
+como se describe en la sección 2.6: escritura inmediata después del `recv()`, intereses
+calculados a partir del estado y backpressure. Se verificó la integridad comparando el SHA-256
+de 50 MB aleatorios bajados (también con un lector lento, `curl --limit-rate`) y subidos a
+través del proxy. El throughput por loopback no bajó, subió alrededor de un 10 % (mediana de 5
+corridas de 4 GB).
+
+### 3.7 SIGINT cortaba las conexiones activas
+
+Antes, la primera `SIGINT` salía del loop y `selector_destroy` cerraba todas las conexiones:
+una descarga en curso terminaba con error (`curl: (18)`). Se implementó el apagado en dos etapas
+de la sección 2.7.
+
+### 3.8 Warnings que solo aparecían en algunos compiladores
+
+En macOS, clang con `-pedantic` avisaba `-Wnewline-eof` en 9 archivos sin salto de línea al
+final. En Linux, gcc 12 con `-O2` avisaba `-Wmaybe-uninitialized` en `parser_utils.c` (código de
+la cátedra, corregido con `// FIX:`) y `-Wformat-truncation` en el cliente. Además se pasó la
+build de entrega a `-O2` sin `-g` (`make debug` mantiene `-g -O0` con sanitizers). Hoy compila
+con 0 warnings con gcc y clang, en Linux y en macOS.
+
 ---
 
 ## 4. Limitaciones de la aplicación
@@ -190,6 +301,11 @@ teniendo una única fuente de verdad para las métricas del servidor.
 | Limitación | Detalle |
 |---|---|
 | FD_SETSIZE = 1024 | El selector usa `select()`. El límite real medido es **508 conexiones simultáneas**. El default `max_connections=500` mantiene 8 FDs de margen. |
+| Un solo método de autenticación | Solo se acepta `0x02` (usuario/contraseña). No se implementa GSSAPI (`0x01`), y "sin autenticación" (`0x00`) se rechaza aunque el cliente lo ofrezca. |
+| Sin límite de intentos de autenticación | RFC 1929 obliga a cerrar la conexión ante una auth fallida, pero no hay límite de intentos por IP: cada conexión nueva puede volver a probar. Los intentos quedan en el access log (`event=auth_fail`). |
+| Versión no soportada | Si `VER` no es `0x05` (hello/request) o `0x01` (auth), se cierra la conexión sin responder: no hay una respuesta válida para una versión que el servidor no entiende. |
+| Apagado ordenado | Mientras se drenan las conexiones, las sesiones de management no se esperan, y una conexión SOCKS inactiva puede retrasar la salida hasta `idle_timeout` (300 s por defecto). Una segunda señal fuerza la salida. |
+| `ACCESSLOG` por management | Solo devuelve las últimas 64 líneas, que se guardan en memoria. En memoria las líneas se truncan a 511 bytes; en el archivo se escriben completas. |
 
 ---
 
@@ -366,6 +482,75 @@ make test   # todos los tests pasan
 
 `make` compila con 0 warnings y 0 errores tanto con gcc como con clang, y genera
 `socks5d` y `mgmt-client`. Se recomienda correr `make test` antes de la entrega.
+
+---
+
+### Caso 7 — Errores de negociación
+
+Se mandan mensajes armados a mano con un script de Python (`socket`) contra
+`./socks5d -u hola:123`. Para cada caso, la respuesta en hexadecimal y `EOF` indican que el
+servidor cerró la conexión.
+
+| Envío | Respuesta observada | Significado |
+|---|---|---|
+| Hello que solo ofrece `0x00` | `05 ff` + EOF | Ningún método aceptable |
+| Hello + auth con contraseña incorrecta | `05 02` `01 01` + EOF | Auth rechazada (RFC 1929) |
+| Request con `CMD = 0x02` (BIND) | `05 02` `01 00` `05 07 00 01 00000000 0000` + EOF | `REP 0x07`, comando no soportado |
+| Request con `ATYP = 0x05` | `05 02` `01 00` `05 08 00 01 00000000 0000` + EOF | `REP 0x08`, tipo de dirección no soportado |
+| Hello con `VER = 0x04` | EOF sin respuesta | Versión no soportada |
+
+Además, los tests unitarios (`test/hello_test.c`, `auth_test.c` y `request_test.c`, con Check)
+alimentan los tres parsers de a 1 byte, con mensajes válidos, inválidos y pegados.
+
+---
+
+### Caso 8 — Mensajes de a 1 byte y pipelining con EOF
+
+Hello + auth + request (`CONNECT 127.0.0.1:9`, un puerto sin servicio) enviados de dos formas:
+
+1. **De a 1 byte**, con 20 ms de pausa entre cada uno.
+2. **En un solo `sendall`** seguido de `shutdown(SHUT_WR)` (el cliente cierra su lado de escritura).
+
+**Resultado observado:** en los dos casos la respuesta es la misma,
+`05 02` `01 00` `05 05 00 01 00000000 0000`: método aceptado, auth OK y `REP 0x05` (connection
+refused). Los tres mensajes se procesan completos aunque el cliente ya haya mandado EOF.
+
+---
+
+### Caso 9 — Apagado ordenado
+
+```bash
+python3 -m http.server 18888 &                       # en un directorio con big.bin (20 MB)
+./socks5d -u hola:123 &
+curl -s -x socks5://hola:123@127.0.0.1:1080 --limit-rate 5M \
+     http://127.0.0.1:18888/big.bin -o out.bin &     # descarga de ~4 s
+sleep 1.5; kill -INT %2                              # SIGINT a mitad de la descarga
+curl -x socks5://hola:123@127.0.0.1:1080 http://127.0.0.1:18888/   # conexión nueva
+```
+
+**Resultado observado:**
+- La conexión nueva falla (`curl` sale con código 7): el servidor ya no acepta conexiones.
+- La descarga en curso termina bien (código 0) y `out.bin` es idéntico al original (`cmp`).
+- El servidor sale solo cuando termina la descarga. En su log:
+```
+INFO: apagando: no se aceptan conexiones nuevas; esperando a 1 conexiones activas (otra señal fuerza la salida)
+INFO: cerrando
+```
+
+---
+
+### Caso 10 — Access log por management
+
+```bash
+./mgmt-client -u admin -p admin accesslog 3
+```
+
+**Resultado observado** (después de los casos 7 y 8):
+```
+2026-12-08T22:17:26Z event=request user=hola client=127.0.0.1:51587 atyp=unknown dest=-:0 ip=- rep=0x08
+2026-12-08T22:17:27Z event=request user=hola client=127.0.0.1:51589 atyp=ipv4 dest=127.0.0.1:9 ip=127.0.0.1 rep=0x05
+2026-12-08T22:17:27Z event=request user=hola client=127.0.0.1:51591 atyp=ipv4 dest=127.0.0.1:9 ip=127.0.0.1 rep=0x05
+```
 
 ---
 
@@ -553,8 +738,10 @@ diferente a propósito: **las pruebas de stress siempre se hacen con `./socks5d`
 
 Flags de compilación:
 ```
--std=c11 -Wall -Wextra -pedantic -g -D_POSIX_C_SOURCE=200112L -pthread
+-std=c11 -Wall -Wextra -pedantic -O2 -D_POSIX_C_SOURCE=200112L -pthread
 ```
+
+`make debug` reemplaza `-O2` por `-g -O0` y agrega `-fsanitize=address,undefined`.
 
 `_POSIX_C_SOURCE=200112L` es necesario porque `-std=c11` oculta `getaddrinfo`,
 `sigaction` y `strdup`.
@@ -640,6 +827,9 @@ también el tráfico IPv4, permitiendo bindear ambas familias al mismo puerto.
 # Cambiar nivel de log en runtime (sin reiniciar)
 ./mgmt-client -u admin -p secreto config set log_level DEBUG
 
+# Ver las últimas 20 líneas del access log (sin n: todas las que hay en memoria, hasta 64)
+./mgmt-client -u admin -p secreto accesslog 20
+
 # Cerrar la sesión de management
 ./mgmt-client -u admin -p secreto quit
 ```
@@ -712,3 +902,55 @@ HELLO_READ ──► HELLO_WRITE
                      ▼                    ▼
                 SOCKS_DONE           SOCKS_ERROR
 ```
+
+La máquina de estados de cada conexión es la `state_machine` de la cátedra (`src/lib/stm.c`),
+atada a la tabla `client_statbl` de `socks5nio.c`. Cada fila asocia un estado con los callbacks
+que necesita:
+
+- `on_arrival`: inicializa el parser del estado.
+- `on_read_ready` / `on_write_ready`: hacen la I/O parcial. Leen o escriben lo que haya, avanzan
+  el buffer y devuelven el próximo estado; nunca hacen un loop hasta completar el mensaje.
+- `on_block_ready`: recibe el resultado de la resolución DNS.
+- `on_departure`: libera lo propio del estado. Por ejemplo, `auth_read_close` borra la
+  contraseña.
+
+Los handlers del selector (`socksv5_read`, `socksv5_write` y `socksv5_block`) delegan en el
+`stm`. Si el estado resultante es `SOCKS_DONE` o `SOCKS_ERROR`, `socksv5_done` desregistra el fd
+del cliente y el del origen.
+
+La interfaz entre la negociación y la conexión al origen es `socksv5_request_reply(key, rep)`.
+Tanto el parseo del request (ante un error) como `REQUEST_RESOLV` y `REQUEST_CONNECTING` (al
+terminar, bien o mal) la llaman con el `REP`. La función registra la métrica y la línea del
+access log, arma la respuesta y pasa a `REQUEST_WRITE`.
+
+### 11.3 `struct socks5`, pool y referencias
+
+```
+struct socks5
+ ├─ client_fd, client_addr                 ← cliente
+ ├─ origin_fd, origin_addr, origin_resolution (addrinfo), origin_err
+ ├─ username, request, reply               ← lo que sobrevive al handshake
+ ├─ stm                                    ← máquina de estados
+ ├─ union client { hello | auth | request | copy }   ← estado del lado cliente
+ ├─ union orig   { connecting | copy }               ← estado del lado origen
+ ├─ raw_buff_a[4096] → read_buffer   (cliente → origen)
+ ├─ raw_buff_b[4096] → write_buffer  (origen → cliente)
+ ├─ references                             ← cuántos dueños tiene
+ └─ next / active_prev, active_next        ← pool de libres / lista de activas
+```
+
+- **Una única asignación por conexión.** Los dos buffers van embebidos en el struct, así que
+  aceptar una conexión cuesta a lo sumo un `malloc`. Los datos de cada estado van en uniones,
+  porque nunca se usan dos a la vez: el `copy` reusa la memoria de los parsers.
+- **Pool de reúso.** Cuando una conexión termina, el struct no se libera: vuelve a una lista
+  de libres de hasta 500 entradas y la próxima conexión lo reusa sin `malloc`.
+  `socksv5_pool_destroy` libera el pool al apagar.
+- **Contador de referencias.** `references` cuenta cuántos dueños tiene el struct: el fd del
+  cliente, el fd del origen (desde que se registra) y el thread de resolución DNS mientras
+  corre (así, si el cliente se va durante la resolución, el thread no queda apuntando a memoria
+  liberada). Cada fd se cierra en `socksv5_close`, cuando el selector lo desregistra, y llama a
+  `socks5_unref`. Solo cuando las referencias llegan a cero se libera la resolución y el struct
+  vuelve al pool.
+- **Lista de conexiones activas.** Es una lista doblemente enlazada: se entra al crear la
+  conexión y se sale al liberarla. La usan el barrido de timeouts y el apagado ordenado
+  (`socksv5_active_count()`).
