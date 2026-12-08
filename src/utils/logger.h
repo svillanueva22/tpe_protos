@@ -2,6 +2,7 @@
 #define __logger_h_
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 /* 
 *  Macros y funciones simples para log de errores.
@@ -27,7 +28,10 @@ char * levelDescription(LOG_LEVEL level);
 // aparte) para no depender de `##__VA_ARGS__`, que es una extensión GNU y
 // clang la marca con -pedantic en macOS (-Wgnu-zero-variadic-macro-arguments).
 #define LOG(level, ...)   {if(level >= current_level) {\
-	fprintf (stderr, "%s %s %s: %s:%d, ",__DATE__, __TIME__, levelDescription(level), __FILE__, __LINE__); \
+	time_t _log_now = time(NULL); \
+	char _log_ts[20]; \
+	strftime(_log_ts, sizeof(_log_ts), "%Y-%m-%d %H:%M:%S", localtime(&_log_now)); \
+	fprintf (stderr, "%s %s: %s:%d, ", _log_ts, levelDescription(level), __FILE__, __LINE__); \
 	fprintf(stderr, __VA_ARGS__); \
 	fprintf(stderr,"\n"); }\
 	if ( level==FATAL) exit(1);}

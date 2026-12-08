@@ -1,9 +1,11 @@
-.PHONY: all clean test debug
+.PHONY: all clean test debug smoke
 
 CC      = gcc
-# EXTRA_CFLAGS lo usa `make debug` para agregar los sanitizers (ver más abajo).
+# Build de entrega: optimizado y sin símbolos de debug. `make debug` cambia OPTFLAGS por
+# -g -O0 y agrega los sanitizers vía EXTRA_CFLAGS (ver más abajo).
+OPTFLAGS     = -O2
 EXTRA_CFLAGS =
-CFLAGS  = -std=c11 -Wall -Wextra -pedantic -g -D_POSIX_C_SOURCE=200112L -pthread $(EXTRA_CFLAGS)
+CFLAGS  = -std=c11 -Wall -Wextra -pedantic $(OPTFLAGS) -D_POSIX_C_SOURCE=200112L -pthread $(EXTRA_CFLAGS)
 LDFLAGS = -pthread $(EXTRA_CFLAGS)
 BUILD   = build
 # SUFFIX vale "-debug" en `make debug`, para no pisar los binarios normales.
@@ -26,6 +28,7 @@ SERVER_SRCS = \
     src/server/args.c      \
     src/server/users.c     \
     src/server/metrics.c   \
+    src/server/config.c    \
     src/server/accesslog.c
 
 SOCKS5_SRCS = \
@@ -35,13 +38,18 @@ SOCKS5_SRCS = \
     src/socks5/request.c     \
     src/socks5/resolv.c      \
     src/socks5/connecting.c  \
-    src/socks5/copy.c
+    src/socks5/copy.c        \
+    src/socks5/pop3_sniffer.c
+
+MGMT_SRCS = \
+    src/mgmt/mgmt.c       \
+    src/mgmt/mgmt_parse.c
 
 UTILS_SRCS = \
     src/utils/logger.c \
     src/utils/util.c
 
-ALL_SRCS = $(LIB_SRCS) $(SERVER_SRCS) $(SOCKS5_SRCS) $(UTILS_SRCS)
+ALL_SRCS = $(LIB_SRCS) $(SERVER_SRCS) $(SOCKS5_SRCS) $(MGMT_SRCS) $(UTILS_SRCS)
 ALL_OBJS = $(patsubst src/%.c,$(BUILD)/%.o,$(ALL_SRCS))
 
 # Cliente de management: todo lo que haya en src-client/ + utils bloqueantes de clase.
@@ -72,7 +80,7 @@ endif
 # otros nombres de binario (socks5d-debug, mgmt-client-debug) para no mezclarlos con
 # los normales: las pruebas de stress se hacen SIEMPRE con el build sin sanitizers.
 debug:
-	$(MAKE) BUILD=$(BUILD)/debug SUFFIX=-debug \
+	$(MAKE) BUILD=$(BUILD)/debug SUFFIX=-debug OPTFLAGS="-g -O0" \
 	    EXTRA_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" all
 
 # ── Compilación de objetos ────────────────────────────────────────────
@@ -105,8 +113,19 @@ endif
 TEST_CC = $(CC) $(CFLAGS) $(CHECK_CFLAGS) $(INCLUDES)
 
 TESTS = $(BUILD)/test_buffer $(BUILD)/test_netutils $(BUILD)/test_parser \
-        $(BUILD)/test_parser_utils $(BUILD)/test_selector $(BUILD)/test_stm \
-        $(BUILD)/test_hello $(BUILD)/test_auth $(BUILD)/test_request
+        $(BUILD)/test_parser_utils $(BUILD)/test_selector $(BUILD)/test_stm
+
+# Tests de cada parte: cualquier test/<modulo>_test.c se compila y corre solo con
+# `make test`, sin tocar el Makefile.
+TEST_SRCS = $(wildcard test/*_test.c)
+TESTS    += $(patsubst test/%_test.c,$(BUILD)/test/%_test,$(TEST_SRCS))
+
+# Un test de parte se linkea contra todo el servidor menos main.o (que tiene main()).
+TEST_OBJS = $(filter-out $(BUILD)/server/main.o,$(ALL_OBJS))
+
+$(BUILD)/test/%_test: test/%_test.c $(TEST_OBJS)
+	@mkdir -p $(dir $@)
+	$(TEST_CC) -o $@ $^ $(CHECK_LIBS)
 
 # Si un test falla, `make test` termina con error.
 test: $(TESTS)
@@ -138,19 +157,13 @@ $(BUILD)/test_stm: src/lib/stm_test.c src/lib/selector.c src/lib/stm.c
 	@mkdir -p $(BUILD)
 	$(TEST_CC) -o $@ $^ $(CHECK_LIBS)
 
-$(BUILD)/test_hello: test/hello_test.c src/socks5/hello.c src/lib/buffer.c
-	@mkdir -p $(BUILD)
-	$(TEST_CC) -o $@ $^ $(CHECK_LIBS)
-
-$(BUILD)/test_auth: test/auth_test.c src/socks5/auth.c src/lib/buffer.c
-	@mkdir -p $(BUILD)
-	$(TEST_CC) -o $@ $^ $(CHECK_LIBS)
-
-$(BUILD)/test_request: test/request_test.c src/socks5/request.c src/lib/buffer.c
-	@mkdir -p $(BUILD)
-	$(TEST_CC) -o $@ $^ $(CHECK_LIBS)
-
 # ── Limpieza ──────────────────────────────────────────────────────────
 
 clean:
 	rm -rf $(BUILD) socks5d mgmt-client socks5d-debug mgmt-client-debug
+
+# ── Pruebas de humo contra un socks5d real (necesitan bash, curl y python3) ───────────
+# Levantan el servidor, hablan SOCKS y management por TCP y miden timeouts. Tardan ~30 s.
+smoke: all
+	bash test/mgmt_smoke.sh
+	python3 test/timeouts_smoke.py

@@ -27,20 +27,19 @@ Tabla de Contenidos
 2. TRANSPORTE
 
    El protocolo corre sobre TCP, en un puerto separado del puerto SOCKS
-   (por defecto 8080), atendido por el mismo selector (no bloqueante)
-   que atiende las conexiones SOCKS.
+   (por defecto 8080).
 
 3. FORMATO DE MENSAJE
 
    El protocolo es de texto plano, un mensaje por linea, terminada en '\n'
-   (LF, 0x0A). No se usa '\r\n'con el proposito de simplificar el debuggeo
-   manual con herramientas como nc o telnet, por ejemplo.
+   (LF, 0x0A). No se usa '\r\n', con el proposito de simplificar el
+   debuggeo manual con herramientas como nc o telnet.
 
    Un mensaje de pedido (cliente -> servidor) tiene la forma:
 
        COMANDO [arg1] [arg2] ...
 
-   Comando y argumentos separados por un unico espacio. Los arguementos
+   Comando y argumentos separados por un unico espacio. Los argumentos
    con espacios no son soportados.
 
    Un mensaje de respuesta (servidor -> cliente) puede tener dos formatos:
@@ -54,8 +53,10 @@ Tabla de Contenidos
        linea 2\n
        .\n
 
-   (la linea con un unico '.' seguido de un '\n' marca el fin del listado, 
-   analogo a POP3).
+   La linea con un unico '.' marca el fin del listado. Si una linea de
+   datos comienza con '.', se le antepone un '.' adicional (dot-stuffing,
+   analogo a POP3); el receptor descarta el primer '.' de toda linea que
+   comience con '.'.
 
    En caso de error:
 
@@ -88,14 +89,16 @@ Tabla de Contenidos
 6. COMANDOS (post-autenticacion)
 
    METRICS
-       Devuelve, en formato de lista multilinea, las metricas
-       acumuladas: conexiones historicas, concurrentes, bytes
-       transferidos, fallos de autenticacion, y un conteo por
-       codigo de REP de SOCKS5.
+       Devuelve en formato de lista multilinea las metricas
+       acumuladas. Cada linea tiene la forma 'clave=valor', donde
+       valor es un entero decimal sin signo. Las claves incluyen:
+       conexiones_historicas, conexiones_concurrentes, bytes_totales,
+       fallos_auth, y un conteo por codigo de REP de SOCKS5
+       (rep_0x00, rep_0x01, etc.).
 
    USERS LIST
-       Listado multilinea de usuarios configurados (sin mostrar
-       sus passwords).
+       Listado multilinea de usuarios configurados, un nombre por
+       linea (sin mostrar passwords).
 
    USERS ADD <usuario> <password>
        Da de alta un usuario. ERR USER_EXISTS si ya existe.
@@ -111,24 +114,24 @@ Tabla de Contenidos
        Devuelve el valor actual de una clave de configuracion.
        ERR NOT_FOUND si la clave no existe. Claves disponibles:
 
-       log_level    nivel de log del servidor. Valores: DEBUG,
-                    INFO, WARNING, ERROR. Por defecto: INFO.
-       sniffer      habilita el sniffer de credenciales en texto
-                    plano. Valores: on, off. Por defecto: off.
-       max_connections  numero maximo de conexiones SOCKS simultaneas.
-                    Entero >= 0. 0 = sin limite. Por defecto: 500.
-       timeout      tiempo maximo de inactividad por conexion SOCKS,
-                    en segundos. Entero >= 0. 0 = deshabilitado.
-                    Por defecto: 0.
+       log_level        nivel de log del servidor. Valores: DEBUG,
+                        INFO, ERROR, FATAL. Por defecto: INFO.
+       sniffer          habilita el sniffer de credenciales en texto
+                        plano. Valores: on, off. Por defecto: off.
+       max_connections  maximo de conexiones SOCKS simultaneas.
+                        Entero >= 0. 0 = sin limite. Por defecto: 500.
+       idle_timeout     inactividad maxima por conexion SOCKS, en
+                        segundos. 0 = deshabilitado. Por defecto: 300.
+       connect_timeout  tiempo maximo para completar el connect al
+                        origen, en segundos. Por defecto: 10.
 
    CONFIG SET <clave> <valor>
        Cambia el valor de una clave de configuracion en caliente.
        ERR INVALID_ARGS si el valor no es valido para esa clave.
 
    QUIT
-       Cierra la conexion de management de forma correcta.
-       Responde 'OK' y el servidor hace shutdown() del lado de
-       escritura.
+       Cierra la conexion de management de forma correcta. Responde
+       'OK' y a continuacion cierra su extremo de escritura del canal.
 
 7. CODIGOS DE ERROR
 
@@ -159,7 +162,7 @@ Tabla de Contenidos
 
 9. CONSIDERACIONES DE SEGURIDAD
 
-   Las credenciales viajan en texto plano: se asume que el puerto de
-   management se expone solo en una interfaz de confianza (loopback o red
-   interna), igual que asume el enunciado del TPE. No es un requisito de
-   esta entrega cifrar el canal.
+   Las credenciales viajan en texto plano: se recomienda exponer el
+   puerto de management unicamente en interfaces de confianza (por
+   ejemplo, loopback o una red interna restringida). El cifrado del
+   canal queda fuera del alcance de este protocolo.

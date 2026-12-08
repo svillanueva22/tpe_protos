@@ -1,161 +1,209 @@
-# Devolución pre-entrega: estado y plan priorizado
+# Devolución pre-entrega: estado de cada observación
 
-Proxy SOCKSv5 en C11 — non-blocking I/O con pselect. Primera entrega.
+Proxy SOCKSv5 en C11, con I/O no bloqueante sobre pselect. Primera entrega.
+
+Última actualización: 2026-12-07, branch `fix/pre-entrega-correcciones`. Todas las
+observaciones del docente están resueltas. Cada una se verificó en macOS y en Linux (Debian 12,
+gcc 12 y clang 14). Lo que sigue pendiente del proyecto está al final, en "Pendientes".
+
+> Historial: la versión anterior de este archivo (commit `d0e0e56`) era el diagnóstico inicial
+> con un plan priorizado. El diagnóstico de la observación 1 estaba equivocado (ver abajo).
 
 ---
 
-## Sección 1: Estado de cada observación
+## Resumen
+
+| Obs. | Tema | Estado | Commits |
+|---|---|---|---|
+| 1 | Flag `-g` y warning de clang | Resuelto | `5818e43`, `00f2b51` |
+| 2 | IPv4, IPv6, FQDN y reintento | Ya estaba bien (docente) | — |
+| 3 | Greet + auth en una escritura (pipelining) | Resuelto | `0f98331`, `ce2a540`, `99994a6` |
+| 4 | `ECONNREFUSED` respondía REP 0x04 | Resuelto | `4d8c16f` |
+| 5 | Timeout propio para connect | Resuelto | `b1df022` |
+| 6 | Ciclo select → read → select → write | Resuelto | `a0981a3` |
+| 7 | SIGINT cortaba conexiones activas | Resuelto | `f4d4225` |
+| 8 | Access log sin hora real ni destino | Resuelto | `c247a72`, `7f7bdd4`, `d1ee055`, `ff8c1c0` |
+| 9 | Management no conectado | Resuelto | `d419933`, `bb73066` |
+| 10 | Management sumaba a las métricas del proxy | Resuelto | `0c05434`, `4fa2b33` |
+| 11 | 500 conexiones simultáneas | Ya estaba bien (docente) | — |
+| 12 | Throughput ~2100 MB/s | Ya estaba bien (docente); no bajó | — |
+
+---
+
+## Detalle por observación
 
 #### Observación 1: Flag -g y warning de clang
-- **Estado**: Pendiente
-- **Evidencia**: `Makefile:6` — `CFLAGS = -std=c11 -Wall -Wextra -pedantic -g -D_POSIX_C_SOURCE=200112L -pthread`. El flag `-g` está en `CFLAGS` base, no solo en `make debug`. El warning de clang fue identificado en `src/socks5/request.c:199`: `buffer_write_adv(b, len)` donde `len` es `size_t` y `buffer_write_adv` declara el segundo parámetro como `ssize_t` (`buffer.h:112`). Clang emite un warning de conversión implícita `size_t` → `ssize_t` con `-Wconversion` o similar bajo `-Wextra`. gcc lo silencia porque tolera esa conversión en muchos targets; clang lo reporta explícitamente.
-- **Análisis**: Dos problemas independientes: (a) `-g` siempre activo impide al compilador aplicar optimizaciones máximas; (b) el warning de tipo indica una conversión signed/unsigned que, aunque inofensiva aquí (len < INT_MAX), debe corregirse para compilar limpio con clang.
+- **Estado**: Resuelto (`5818e43`, `00f2b51`).
+- **Causa real**: clang con `-pedantic` avisaba `-Wnewline-eof`, porque a 9 archivos les faltaba
+  el salto de línea final (`mgmt.c`, `mgmt.h`, `mgmt_parse.{c,h}`, `logger.h`,
+  `tcpServerUtil.{c,h}`, `src-client/args.c`, `test/mgmt_parse_test.c`). El diagnóstico anterior
+  (`buffer_write_adv(b, len)` en `request.c`) estaba equivocado: esa conversión
+  `size_t` → `ssize_t` solo avisa con `-Wsign-conversion`, que no usamos, y la línea sigue igual
+  sin generar warnings.
+- **Cambios**:
+  - Se agregó el salto de línea final a esos archivos.
+  - `Makefile`: `CFLAGS` de entrega con `-O2` y sin `-g`. `make debug` usa `-g -O0` más
+    ASan/UBSan.
+  - Con `-O2`, gcc 12 en Linux mostró dos warnings más que en macOS no aparecían:
+    `-Wmaybe-uninitialized` en `parser_utils.c` (código de la cátedra, corregido con un
+    comentario `// FIX:`) y `-Wformat-truncation` en `errbuf` de `mgmt-client`.
+- **Verificación**: `make clean && make CC=gcc` y `make clean && make CC=clang` dan
+  **0 warnings** en Linux y en macOS.
 
 ---
 
-#### Observación 2: IPv4, IPv6, FQDN y reintento de addresses
-- **Estado**: Resuelto
-- **Evidencia**: Docente: "Funciona IPv4, IPv6 y FQDN, y si un dominio resuelve a varias direcciones reintentan con la siguiente. Bien que el servidor escuche también en IPv6." Confirmado en `connecting.c:63-100`: el `while(s->origin_resolution_current != NULL)` itera sobre todas las addrinfo antes de rendirse. `main.c:172-177`: escucha en `0.0.0.0` y `::` por separado.
-- **Análisis**: Funcionalidad completa. Ninguna acción requerida.
+#### Observación 2: IPv4, IPv6, FQDN y reintento de direcciones
+- **Estado**: Ya estaba bien según el docente.
+- **Evidencia**: `connecting.c` recorre todas las `addrinfo` antes de rendirse; `main.c` escucha
+  en `0.0.0.0` y `::` por separado.
+- **Regresión**: se volvió a probar destino IPv6, cliente IPv6 y FQDN (`localhost`); todos
+  dieron 200.
 
 ---
 
-#### Observación 3: Greet+auth en una escritura (TCP pipelining)
-- **Estado**: Pendiente
-- **Evidencia**: Test ejecutado — se envió `b'\x05\x01\x02\x01\x04hola\x03123'` (hello + auth en un solo sendall). Se obtuvieron solo 2 bytes (0502, respuesta del greet). Los bytes de auth ya presentes en el buffer no fueron procesados hasta que el cliente enviase nuevos datos. El servidor quedó esperando en pselect.
-- **Análisis**: Raíz en `socks5nio.c:112-126` (`hello_write`): cuando termina de enviar el greet llama `selector_set_interest_key(key, OP_READ)` y retorna `AUTH_READ`. La STM transiciona al estado `AUTH_READ`. Sin embargo, el kernel ya entregó los bytes de auth en el recv anterior y no hay más datos en el socket. `pselect` no vuelve a disparar OP_READ para ese fd. `auth_read` (`socks5nio.c:150-178`) nunca es invocado. La solución requiere que, después de cada transición de estado donde el nuevo estado es un estado de lectura, se verifique si el buffer ya tiene datos y, de ser así, se llame inmediatamente al `on_read_ready` del nuevo estado sin esperar al selector.
+#### Observación 3: Greet + auth en una escritura (pipelining TCP)
+- **Estado**: Resuelto en dos pasos.
+  1. `0f98331` / `ce2a540` (grupo): al terminar de escribir una respuesta, `socksv5_write`
+     procesa lo que ya hay en `read_buffer` sin esperar otro evento (AUTH_READ, REQUEST_READ).
+  2. `99994a6`: los estados de lectura hacían `recv()` **antes** de mirar el buffer. Si el
+     cliente mandaba todo y cerraba su lado de escritura, el `recv` devolvía EOF y se abortaba
+     la conexión aunque el mensaje ya estuviera entero. Ahora `fill_if_empty()` consume primero
+     lo que hay en el buffer y solo lee del socket si está vacío (en hello, auth y request).
+- **Verificación**:
+  - `(printf '\x05\x01\x02\x01\x04hola\x03123'; sleep 2) | ncat 127.0.0.1 1080 | xxd -p` →
+    `05020100`.
+  - Greet + auth + request juntos y cierre de escritura → `05020100` + `0505…`.
+  - Mensajes enviados de a 1 byte → `05020100`.
 
 ---
 
-#### Observación 4: ECONNREFUSED devuelve REP 0x04 en vez de 0x05
-- **Estado**: Pendiente
-- **Evidencia**: `curl -v -x socks5://hola:123@127.0.0.1:1080 http://127.0.0.1:9/` → "Can't complete SOCKS5 connection to 127.0.0.1. (4)". curl error 4 = REP 0x04 = host unreachable. El correcto para puerto cerrado es REP 0x05 = connection refused.
-- **Análisis**: Raíz en `connecting.c:57-59`: `connecting_try_next` declara `int last_err = EHOSTUNREACH` al inicio de cada llamada. `connecting_write_ready` (`connecting.c:106-126`) detecta `ECONNREFUSED` via `getsockopt(SO_ERROR)` pero no persiste ese error antes de llamar a `connecting_try_next`. En `connecting_try_next` el error se reinicia a `EHOSTUNREACH`. Cuando no quedan más addresses, `errno_to_reply(EHOSTUNREACH)` devuelve `SOCKS_REPLY_HOST_UNREACHABLE` (0x04). La función `errno_to_reply` en `connecting.c:16-25` mapea correctamente `ECONNREFUSED → SOCKS_REPLY_CONNECTION_REFUSED` (0x05), pero nunca recibe ese valor.
+#### Observación 4: ECONNREFUSED devolvía REP 0x04 en vez de 0x05
+- **Estado**: Resuelto (`4d8c16f`).
+- **Cambio**: `connecting_failed` guarda el error del connect asíncrono en `s->origin_err`, y
+  `connecting_try_next` arranca con ese valor en lugar de `EHOSTUNREACH` fijo. Si se prueban
+  varias direcciones y fallan todas, el REP corresponde al error de la última.
+- **Verificación**: `curl -x socks5://hola:123@127.0.0.1:1080 http://127.0.0.1:9/` →
+  `curl: (97) … (5)`. El access log registra `rep=0x05`.
 
 ---
 
 #### Observación 5: Timeout propio para connect
-- **Estado**: Pendiente
-- **Evidencia**: Docente: "Si el origen no responde, el cliente espera algo más de 2 minutos hasta que vence el connect del sistema operativo." `connecting.c:14` define `#define CONNECT_TIMEOUT_SEC 30` pero no hay ninguna llamada a ninguna API de timeout del selector ni registro de alarma para ese fd.
-- **Análisis**: El timeout de `pselect` de 10 segundos es el timeout del loop del selector, no de connect. No existe código que, al transcurrir `CONNECT_TIMEOUT_SEC` sin que el fd de origen sea writable, cancele el connect y reintente con la siguiente dirección. La constante está definida como recordatorio (el comentario dice "TODO: reemplazar por config_get()") pero no está implementada.
+- **Estado**: Resuelto (`b1df022`, decisión D10).
+- **Cambio**: `connect_timeout` por intento (10 s por defecto, de 1 a 300, configurable en
+  caliente con `CONFIG SET connect_timeout`). El selector despierta como mucho cada 1 s y
+  `socksv5_check_timeouts` da por fallido el connect vencido (`ETIMEDOUT`): se prueba la
+  siguiente dirección y, si no quedan, se responde REP 0x06. También se agregó `idle_timeout`
+  (300 s por defecto) para las conexiones sin tráfico.
+- **Verificación**: `curl … http://10.255.255.1:80/` → `(97) … (6)` a los 10 s.
+  `test/timeouts_smoke.py` cubre además el cambio en caliente sobre un connect en curso.
 
 ---
 
-#### Observación 6: Ciclo select→read→select→write
-- **Estado**: Pendiente
-- **Evidencia**: Docente mostró strace: `pselect` detecta legible fd 5 → `recvfrom(5, "E", ...)` → segundo `pselect` detecta escribible fd 6 → `sendto(6, "E", ...)`. Dos iteraciones del selector por cada byte.
-- **Análisis**: En `copy.c:64-68`: después de `buffer_write_adv(d->rb, n)`, el código hace `d->other->duplex |= OP_WRITE` y llama `selector_set_interest(key->s, *d->other->fd, d->other->duplex)`. Esto solo registra el interés OP_WRITE; la escritura ocurre en la siguiente iteración del selector cuando `copy_write_ready` es disparado. La mejora sería intentar `send()` directamente dentro de `copy_read_ready` y solo registrar OP_WRITE si devuelve EAGAIN.
+#### Observación 6: Ciclo select → read → select → write
+- **Estado**: Resuelto (`a0981a3`).
+- **Cambio** (`copy.c`):
+  - Después de un `recv()` se intenta el `send()` al otro lado en el momento. Solo si la
+    escritura es parcial o da `EAGAIN` se registra `OP_WRITE` y se espera al select.
+  - El interés de cada fd se calcula a partir del estado (`copy_update_interest`). Si el buffer
+    de un lado se llena, se deja de leer de ese lado (**backpressure**). Antes quedaba `OP_READ`
+    prendido con el buffer lleno y el select despertaba sin poder leer.
+  - Hay flags propios para EOF (`read_closed`) y para el half-close (`write_closed`). La
+    conexión termina cuando los dos lados hicieron `shutdown(SHUT_WR)`.
+- **Verificación**:
+  - `strace` en Linux: `recvfrom` seguido de `sendto`, sin `pselect6` en el medio. En la misma
+    sesión de eco, `pselect6` baja de 26 a 18.
+  - Throughput por loopback (4 GB, mediana de 5 corridas intercaladas): Linux de 1725 a
+    1932 MB/s; macOS de 1345 a 1468 MB/s.
+  - Integridad: el SHA-256 de 50 MB aleatorios coincide al bajar, al bajar con un lector lento
+    (`--limit-rate`) y al subir.
 
 ---
 
-#### Observación 7: SIGINT corta conexiones activas (no graceful)
-- **Estado**: Pendiente
-- **Evidencia**: Descarga de 50MB a ~300KB/s con SIGINT a los 2 segundos → curl transfirió ~1MB de 50MB y se cortó. Servidor se detuvo y cerró todas las conexiones activas en lugar de drenarlas.
-- **Análisis**: `main.c:183-200`: el loop `while(!done)` termina inmediatamente cuando `done=1`. Luego `selector_destroy` (`selector.c:310-332`) itera todos los items registrados y llama `selector_unregister_fd` para cada uno, que a su vez llama `handle_close`, que en `socks5nio.c:506-519` llama `close(key->fd)`. No hay mecanismo para: (a) dejar de aceptar nuevas conexiones mientras se drena, (b) continuar el loop hasta que no queden conexiones en estado COPY. El comportamiento correcto sería desregistrar los sockets pasivos al recibir SIGINT y continuar el loop mientras haya conexiones activas.
+#### Observación 7: SIGINT cortaba conexiones activas
+- **Estado**: Resuelto (`f4d4225`).
+- **Cambio** (`main.c`, `socks5nio.c`):
+  - La primera SIGINT/SIGTERM desregistra los sockets pasivos (SOCKS IPv4/IPv6 y management) y
+    el loop sigue hasta que `socksv5_active_count() == 0`.
+  - La segunda señal fuerza la salida inmediata.
+  - Decisión: las sesiones de management abiertas no frenan el apagado, porque son
+    interactivas y podrían retenerlo indefinidamente. Las cierra `selector_destroy` al final.
+    El idle timeout garantiza que las conexiones SOCKS colgadas terminen.
+- **Verificación**:
+  - Descarga de 40 MB a 10 MB/s con SIGINT a mitad: termina completa (exit 0), una conexión
+    nueva durante el drenado se rechaza y el server sale solo.
+  - Con la segunda señal, el server sale al instante.
+  - Valgrind en Linux con salida por SIGINT: 0 leaks y ningún fd abierto aparte de los
+    estándar.
 
 ---
 
-#### Observación 8: Access log sin timestamp de runtime ni destino
-- **Estado**: Pendiente
-- **Evidencia**: Todas las líneas del log tienen el mismo timestamp (`04:16:31` = hora de compilación). No hay campo de destino (host:port). Formato: `Dec 7 2026 04:16:31 INFO: src/server/accesslog.c:10, access: user=hola client=127.0.0.1:36292 atyp=1 rep=0`.
-- **Análisis**: `accesslog.c:5-12`: stub provisorio. Usa `LOG(INFO, ...)` que llama al logger de la cátedra, el cual imprime `__DATE__` y `__TIME__` (macros resueltas en tiempo de compilación). El macro `LOG` no recibe ningún timestamp de runtime. Adicionalmente, la firma de `accesslog_write` recibe `const struct request *req` que contiene el destino (`req->dest`, `req->dest_port`, `req->atyp`), pero la implementación actual no los imprime. Tampoco se imprimen bytes transferidos.
+#### Observación 8: Access log sin hora real ni destino
+- **Estado**: Resuelto.
+- **Cambios**:
+  - `c247a72`, `7f7bdd4`, `d1ee055` (D1–D3): archivo propio (`-A`, por defecto `access.log`)
+    en lugar del logger de debug. Una línea por evento, en formato `clave=valor`, con hora real
+    ISO-8601 en UTC (`time` + `strftime`), usuario, IP:puerto del cliente, tipo de dirección,
+    destino pedido, IP a la que se conectó el proxy y REP. También se registran las auth
+    fallidas. El buffer se vuelca una vez por vuelta del selector.
+  - `ff8c1c0`: comando de management **`ACCESSLOG [n]`** con las últimas n líneas (se guardan
+    64 en un arreglo circular en memoria), subcomando `mgmt-client accesslog [n]`, RFC
+    actualizado y tests.
+- **Ejemplo**:
+  ```
+  2026-12-07T18:05:53Z event=request user=hola client=127.0.0.1:50020 atyp=fqdn dest=localhost:9 ip=127.0.0.1 rep=0x05
+  2026-12-07T18:05:53Z event=auth_fail user=mal client=127.0.0.1:50019
+  ```
 
 ---
 
 #### Observación 9: Management no conectado al servidor
-- **Estado**: Pendiente
-- **Evidencia**: `./mgmt-client -u hola -p 123 metrics` → "banner inválido o conexión cerrada por el servidor". El servidor cierra la conexión inmediatamente.
-- **Análisis**: `main.c:34,165-168`: el handler `mng_handler` usa `passive_accept` (marcado explícitamente con `// TODO Parte D: reemplazar por mgmt_passive_accept`). `passive_accept` acepta la conexión y la cierra de inmediato (`main.c:51`). El Makefile `SERVER_SRCS` (líneas 24-29) no incluye `src/mgmt/mgmt.c` ni `src/mgmt/mgmt_parse.c`, por lo que aunque se cambiara el handler, el código de mgmt no se compilaría en el binario.
+- **Estado**: Resuelto (`d419933`, `bb73066`).
+- **Cambio**: `main.c` registra `mgmt_passive_accept` y `src/mgmt/` está en el Makefile.
+  `METRICS` usa las métricas reales de `metrics.c`, y `USERS` usa la tabla real de `users.c`.
+- **Verificación**: `./mgmt-client -u admin -p admin metrics` devuelve las métricas.
+  `test/mgmt_smoke.sh` pasa completo.
 
 ---
 
-#### Observación 10: Management suma a métricas del proxy
-- **Estado**: **Resuelto** (commits `0c05434` y `4fa2b33`)
-- **Evidencia**: El struct `g_metrics` fue eliminado completamente de `mgmt.c`. Las llamadas `g_metrics.historicas++`, `g_metrics.concurrentes++`, `g_metrics.concurrentes--`, `g_metrics.bytes_totales += n` y `g_metrics.fallos_auth++` fueron removidas de `mgmt_passive_accept`, `mgmt_close`, `mgmt_read` y el handler de auth fallido respectivamente. `metrics_get` ahora hardcodea `"conexiones_historicas=0\nconexiones_concurrentes=0\nbytes_totales=0\nfallos_auth=0\n"` sin leer ningún struct local.
-- **Análisis**: La solución adoptada va más allá de lo previsto: en lugar de separar los contadores de mgmt de los del proxy, se eliminaron todos los contadores del módulo de management. Cuando obs.9 sea resuelta, `mgmt_passive_accept` no contaminará los conteos SOCKS. El comando `METRICS` responderá ceros hasta que `metrics.c` sea implementado (obs.6), lo cual es correcto y esperado — el cero refleja "sin implementar" en lugar de un conteo incorrecto.
+#### Observación 10: Management sumaba a las métricas del proxy
+- **Estado**: Resuelto (`0c05434`, `4fa2b33`).
+- **Cambio**: el módulo de management no llama a ninguna función de métricas. Las métricas
+  (`metrics.c`) las alimenta solo el camino SOCKS.
+- **Verificación**: tres conexiones de management seguidas no cambian
+  `conexiones_historicas` ni `conexiones_concurrentes`.
 
 ---
 
-#### Observación 11: 500 conexiones simultáneas sin problemas
-- **Estado**: Resuelto
-- **Evidencia**: Docente: "Pude tener 500 conexiones simultáneas sin problemas." Pool de 500 `struct socks5` confirmado en `socks5nio.c:339`: `static const unsigned max_pool = 500`.
-- **Análisis**: Funcionalidad correcta. Ninguna acción requerida.
+#### Observación 11: 500 conexiones simultáneas
+- **Estado**: Ya estaba bien según el docente.
+- **Regresión**: 500/500 conexiones abiertas a la vez y 500/500 con datos, en macOS y en Linux.
+  El techo es `FD_SETSIZE` = 1024 (2 fds por conexión).
 
 ---
 
-#### Observación 12: Throughput de 2100 MB/s
-- **Estado**: Resuelto
-- **Evidencia**: Docente reportó: "Performance: 2100 MB/s".
-- **Análisis**: Resultado excelente. Ninguna acción requerida.
+#### Observación 12: Throughput de ~2100 MB/s
+- **Estado**: Ya estaba bien según el docente.
+- **Regresión**: con el cambio de la observación 6 el throughput no bajó; subió alrededor de un
+  10 % en la misma máquina (ver obs. 6). El valor absoluto depende del equipo.
 
 ---
 
-## Plan priorizado
+## Verificación general
 
-### Prioridad Alta (bloquea aprobación o funcionalidad crítica)
-
-#### 1. Greet+auth en una escritura (TCP pipelining)
-- **Archivos**: `src/socks5/socks5nio.c` (y posiblemente `src/lib/stm.c`)
-- **Enfoque**: Después de que `stm_handler_write` / `stm_handler_read` retornan un nuevo estado que es un estado de lectura, verificar si el buffer de lectura asociado (`read_buffer`) ya tiene datos. De ser así, llamar inmediatamente al `on_read_ready` del nuevo estado sin esperar que pselect dispare. Podría hacerse en el dispatcher de stm o en cada handler que hace transición (en `hello_write` antes de retornar `AUTH_READ`; en `auth_write` antes de retornar `REQUEST_READ`; análogamente en `request_write` si aplica).
-- **Riesgo**: Puede haber loops si el handler de lectura retorna el mismo estado sin consumir datos; revisar que siempre avance o que se limite la recursión a 1 nivel.
-- **Verificación**: Python test enviando greet+auth juntos → debe recibir 4 bytes (2 del greet + 2 del auth) sin enviar datos adicionales.
-
-#### 2. errno a REP code correcto (ECONNREFUSED → 0x05)
-- **Archivos**: `src/socks5/connecting.c`
-- **Enfoque**: En `connecting_write_ready` (línea 106), guardar el valor de `err` de `getsockopt` en un campo del struct `socks5` (p.ej. `s->last_connect_error`) antes de llamar `connecting_try_next`. En `connecting_try_next`, inicializar `last_err` con `s->last_connect_error` en lugar de `EHOSTUNREACH` cuando ya existe un error previo del intento anterior.
-- **Riesgo**: Bajo. Cambio puntual, no afecta otros caminos.
-- **Verificación**: `curl -x socks5://...@127.0.0.1:1080 http://127.0.0.1:9/` → debe devolver REP 0x05 (curl error "5" en vez de "4").
-
-#### 3. Cablear management al servidor
-- **Archivos**: `src/server/main.c` (reemplazar `passive_accept` por `mgmt_passive_accept` en `mng_handler`), `Makefile` (agregar `src/mgmt/mgmt.c` y `src/mgmt/mgmt_parse.c` a `SERVER_SRCS`)
-- **Enfoque**: Reemplazar el TODO en `main.c:34-52` con la llamada a `mgmt_passive_accept`. Agregar los archivos de mgmt al Makefile. Llamar a `mgmt_init(admin_user, admin_pass)` durante el arranque con las credenciales del admin parseadas de los args. Revisar que mgmt.c y users.h compartan la misma tabla de usuarios (ver obs.10 antes de hacer el reemplazo de stubs).
-- **Riesgo**: mgmt.c usa stubs propios para usuarios y métricas. Si se reemplazan por las APIs reales sin cuidado, se contamina el conteo de métricas (ver obs.10).
-- **Verificación**: `mgmt-client -u admin -p pass metrics` debe devolver el banner `MGMT 1.0` y luego responder al comando.
+- `make test`: todos los tests unitarios en verde.
+- `make smoke` (`test/mgmt_smoke.sh` + `test/timeouts_smoke.py`): todo bien en Linux y en
+  macOS. En macOS hace falta un comando `timeout` en el `PATH`, porque el sistema no lo trae.
+- Regresión: IPv6 como destino y como cliente, FQDN, auth incorrecta (`User was rejected`) e
+  integridad de los datos.
 
 ---
 
-### Prioridad Media (impacta nota)
+## Pendientes (no son observaciones del docente)
 
-#### 4. Access log real (timestamp de runtime y campo destino)
-- **Archivos**: `src/server/accesslog.c`
-- **Enfoque**: Reemplazar la llamada a `LOG(INFO, ...)` por una escritura directa a stderr o a un archivo de log usando `time(NULL)` + `strftime` para el timestamp de runtime. Agregar el destino extrayendo `req->atyp`, `req->dest` y `req->dest_port` de la estructura `request`. Opcionalmente agregar bytes transferidos si el campo está disponible en la firma o se agrega a ella.
-- **Riesgo**: Bajo. No afecta la lógica de proxy.
-- **Verificación**: Dos conexiones distintas separadas por al menos 1 segundo deben tener timestamps distintos. Cada línea debe incluir el host/IP destino y el puerto.
-
-#### 5. Timeout propio para connect
-- **Archivos**: `src/socks5/connecting.c` (usar `CONNECT_TIMEOUT_SEC 30` ya definido), `src/lib/selector.c` o `selector.h` (verificar si existe API de timeout por fd)
-- **Enfoque**: Al registrar el fd de origen con OP_WRITE en `connecting_try_next`, registrar también el instante de inicio con `clock_gettime`. En `connecting_write_ready`, si el `getsockopt` no fue llamado aún (pselect retornó por timeout general), comparar el tiempo transcurrido. Alternativa: usar el timeout de 10 segundos del selector como oportunidad para detectar connects expirados chequeando `clock_gettime` en `selector_select` o en un callback de timeout.
-- **Riesgo**: Requiere modificar el selector o implementar timeouts manuales. Moderado.
-- **Verificación**: Conexión a IP que filtra (no responde) → REP en aproximadamente 30 segundos en lugar de 2 minutos.
-
-#### 6. Métricas implementadas (no stubs)
-- **Archivos**: `src/server/metrics.c`, `src/server/metrics.h`
-- **Enfoque**: Implementar contadores con variables estáticas: `static unsigned long hist_conns, curr_conns, total_bytes_c2o, total_bytes_o2c, auth_fails, rep_counts[256]`. Las funciones `metrics_conn_open/close`, `metrics_bytes`, `metrics_auth_fail` y `metrics_rep` ya son llamadas desde `socks5nio.c`, `copy.c` y `auth.c`; solo falta llenar sus cuerpos.
-- **Riesgo**: Bajo. Las firmas ya existen y los call sites ya están.
-- **Verificación**: Tras hacer tráfico, `mgmt-client ... metrics` (una vez resuelta obs.9 y conectada a las métricas reales) debe devolver valores no cero.
-
-#### 7. Graceful shutdown con SIGINT
-- **Archivos**: `src/server/main.c`
-- **Enfoque**: Cuando `done=1`, en lugar de salir del loop inmediatamente: (a) desregistrar o ignorar los sockets pasivos de SOCKS y management para no aceptar conexiones nuevas; (b) continuar el loop mientras haya conexiones activas. Necesita un contador de conexiones activas — `metrics_conn_open/close` ya se llaman desde `socks5_new` y `socks5_unref`; con métricas implementadas (obs.6) se puede consultar `curr_conns`. Alternativamente, agregar `static int active_socks_count` directamente en `socks5nio.c`.
-- **Riesgo**: Necesita coordinación con obs.6 (métricas). Sin las métricas, requiere un contador propio.
-- **Verificación**: Descarga lenta + SIGINT → curl termina limpio sin "end of response with X bytes missing"; el servidor se cierra sólo después de que todas las conexiones terminan.
-
----
-
-### Prioridad Baja
-
-#### 8. Ciclo select→read→write (eliminar select intermedio)
-- **Archivos**: `src/socks5/copy.c`
-- **Enfoque**: En `copy_read_ready`, después de `buffer_write_adv(d->rb, n)` (línea 65), intentar escribir directamente en el otro fd: llamar `send(*d->other->fd, ...)`. Si devuelve EAGAIN registrar OP_WRITE y retornar; si no, limpiar OP_WRITE del interés del otro fd. Solo registrar OP_WRITE en el selector cuando sea estrictamente necesario.
-- **Riesgo**: La lógica de duplex y half-close es delicada. Testear cuidadosamente los edge cases: cierre de un lado, buffer lleno, múltiples bytes pendientes.
-- **Verificación**: strace muestra que un paquete de datos pasa de read a write dentro de la misma iteración del selector (sin un segundo pselect intermedio).
-
-#### 9. Flag -g y warning de clang
-- **Archivos**: `Makefile`, `src/socks5/request.c`
-- **Enfoque**: Mover `-g` fuera de `CFLAGS` base; ya existe `make debug` con sanitizers, puede incluir `-g` allí. Corregir `request.c:199`: `buffer_write_adv(b, (ssize_t) len)` o cambiar el tipo de `len` a `ssize_t` donde sea apropiado.
-- **Riesgo**: Ninguno.
-- **Verificación**: `CC=clang make 2>&1 | grep -i warning` → 0 warnings. `make` sin flags extra produce binario sin debug symbols.
-
-#### 10. Management no suma a métricas del proxy
-- **Estado**: **Resuelto** (ver obs.10)
-- El struct `g_metrics` fue eliminado de `mgmt.c`. Al cablear mgmt (obs.3), no hay riesgo de contaminar los conteos SOCKS — `mgmt_passive_accept` ya no llama ninguna función de métricas. No se requiere acción adicional en este ítem.
+1. **Sniffer POP3 sin enganchar**: `src/socks5/pop3_sniffer.c` existe y tiene tests, pero no
+   se llama desde `copy.c`, así que no captura tráfico real. Falta invocarlo en COPY cuando el
+   puerto destino es 110, respetando `-N` y `CONFIG SET sniffer`. Corresponde a la 2ª entrega.
+2. **Informe** (`docs/informe.md`): quedan secciones marcadas `_PENDIENTE_`: §3 problemas
+   encontrados (Partes A y D), §6 conclusiones, §7 datos de las pruebas de stress y §11 diseño
+   (Partes A/B). Los números de 500 conexiones y de throughput de este archivo sirven como punto
+   de partida para §7, pero conviene guardar los scripts de stress en `test/`.

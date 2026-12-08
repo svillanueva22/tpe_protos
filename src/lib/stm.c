@@ -105,3 +105,11 @@ stm_state(struct state_machine *stm) {
     }
     return ret;
 }
+
+// EXT: transición forzada desde afuera del selector. La usa el barrido de timeouts de
+// socks5nio.c, que cambia el estado de una conexión sin que haya llegado un evento de I/O.
+void
+stm_force_state(struct state_machine *stm, const unsigned next, struct selector_key *key) {
+    handle_first(stm, key);
+    jump(stm, next, key);
+}

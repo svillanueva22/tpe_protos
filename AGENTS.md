@@ -268,6 +268,8 @@ Base: `docs/args.c` (getopt, POSIX). Defaults actuales:
 | `-L <addr>`     | dirección management                 | `127.0.0.1` |
 | `-P <port>`     | puerto management                    | `8080`      |
 | `-u user:pass`  | usuario del proxy (hasta 10)         |             |
+| `-a user:pass`  | administrador de management          | `admin:admin` (solo si `-L` es loopback) |
+| `-A <archivo>`  | archivo del access log               | `access.log` |
 | `-N`            | deshabilitar disectores (sniffer)    | habilitados |
 
 El enunciado dice que los parámetros exactos se publican en otro documento: **si sale uno

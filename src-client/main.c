@@ -14,7 +14,9 @@
 #include "logger.h"
 #include "tcpClientUtil.h"
 
-#define LINE_BUF 512
+/* alcanza para la linea mas larga que manda el servidor: una de ACCESSLOG (511 bytes) con
+ * su '.' de escape */
+#define LINE_BUF 1024
 
 #define EXIT_OK            0
 #define EXIT_CONN_ERROR    1
@@ -82,7 +84,9 @@ read_response(int sock, int multiline, char *errbuf, size_t errcap)
         for (;;) {
             if (read_line(sock, line, sizeof(line)) < 0) return -2;
             if (strcmp(line, ".") == 0) break;
-            printf("%s\n", line);
+            /* "dot-stuffing" (RFC de management, USERS LIST): una linea que empieza con '.'
+             * trae un '.' de escape adelante que no es parte del nombre */
+            printf("%s\n", line[0] == '.' ? line + 1 : line);
         }
         return 0;
     }
@@ -121,7 +125,7 @@ main(const int argc, char **argv)
     }
 
     char cmd[LINE_BUF];
-    char errbuf[LINE_BUF];
+    char errbuf[LINE_BUF + 64];  /* una linea del servidor + el prefijo de read_response */
 
     snprintf(cmd, sizeof(cmd), "AUTH %s %s", args.admin_user, args.admin_pass);
     if (send_line(sock, cmd) < 0) {
@@ -140,6 +144,13 @@ main(const int argc, char **argv)
 
     if (strcasecmp(group, "metrics") == 0 && args.cmd_argc == 1) {
         snprintf(cmd, sizeof(cmd), "METRICS");
+        multiline = 1;
+    } else if (strcasecmp(group, "accesslog") == 0 && args.cmd_argc <= 2) {
+        if (args.cmd_argc == 2) {
+            snprintf(cmd, sizeof(cmd), "ACCESSLOG %s", args.cmd_argv[1]);
+        } else {
+            snprintf(cmd, sizeof(cmd), "ACCESSLOG");
+        }
         multiline = 1;
     } else if (strcasecmp(group, "users") == 0 && args.cmd_argc == 2 && strcasecmp(args.cmd_argv[1], "list") == 0) {
         snprintf(cmd, sizeof(cmd), "USERS LIST");

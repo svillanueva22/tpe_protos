@@ -37,6 +37,14 @@ struct auth_parser {
     uint8_t remaining;
     uint8_t i;
 
+    /**
+     * Largos reales de username y password (ULEN y PLEN del mensaje). Valen al completar
+     * cada campo. Usarlos en vez de strlen: RFC 1929 permite un 0x00 dentro del campo y
+     * strlen lo cortaría ahí (FIX Parte C, decisión D5 en docs/decisiones-parte-c.md).
+     */
+    uint8_t ulen;
+    uint8_t plen;
+
     /** terminados en '\0' al completar cada campo */
     char username[AUTH_MAX_LEN + 1];
     char password[AUTH_MAX_LEN + 1];

@@ -26,8 +26,9 @@ static void
 version(void)
 {
     fprintf(stderr,
-            "mgmt-client version 0.0\n"
-            "ITBA Protocolos de Comunicación 2026/2 -- Grupo X\n");
+            "mgmt-client version 1.0\n"
+            "ITBA Protocolos de Comunicación 2026/2 -- Grupo 14\n"
+            "Licencia MIT (ver LICENSE)\n");
 }
 
 static void
@@ -45,6 +46,7 @@ usage(const char *progname)
             "\n"
             "Subcomandos:\n"
             "   metrics\n"
+            "   accesslog [n]    (últimas n líneas del access log; sin n, todas las que guarda)\n"
             "   users list\n"
             "   users add <usuario> <password>\n"
             "   users del <usuario>\n"
