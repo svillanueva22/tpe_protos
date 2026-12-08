@@ -351,9 +351,9 @@ static const struct state_definition client_statbl[] = {
 // Pool de struct socks5
 ////////////////////////////////////////////////////////////////////////////////
 
-static const unsigned  max_pool  = 500;
-static unsigned        pool_size = 0;
-static struct socks5  *pool      = NULL;
+static const unsigned  max_pool   = 500;
+static unsigned  pool_size        = 0;
+static struct socks5 *pool        = NULL;
 
 /** conexiones activas, para el barrido de timeouts (socksv5_check_timeouts) */
 static struct socks5  *active    = NULL;
@@ -510,6 +510,12 @@ socksv5_passive_accept(struct selector_key *key) {
     if(selector_fd_set_nio(client) == -1) {
         goto fail;
     }
+    const struct config *cfg = config_get();
+    if(cfg->max_connections > 0 && active_n >= cfg->max_connections) {
+        LOG(INFO, "max_connections alcanzado (%u), conexion rechazada", cfg->max_connections);
+        close(client);
+        return;
+    }
     state = socks5_new(client);
     if(state == NULL) {
         goto fail;
@@ -535,7 +541,6 @@ socksv5_read(struct selector_key *key) {
     struct state_machine *stm   = &ATTACHMENT(key)->stm;
     ATTACHMENT(key)->last_activity = socks5_now();  // cuenta como actividad (idle_timeout, D10)
     const enum socks_v5state st = stm_handler_read(stm, key);
-
     if(SOCKS_ERROR == st || SOCKS_DONE == st) {
         socksv5_done(key);
     }

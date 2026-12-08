@@ -22,8 +22,9 @@
 #include "logger.h"
 
 /** Valores por defecto. */
-#define CONFIG_DEFAULT_CONNECT_TIMEOUT_S 10
-#define CONFIG_DEFAULT_IDLE_TIMEOUT_S    300
+#define CONFIG_DEFAULT_CONNECT_TIMEOUT_S  10
+#define CONFIG_DEFAULT_IDLE_TIMEOUT_S     300
+#define CONFIG_DEFAULT_MAX_CONNECTIONS    500
 
 /** Rangos válidos (los setters rechazan lo que quede afuera). */
 #define CONFIG_CONNECT_TIMEOUT_MIN_S 1
@@ -33,6 +34,7 @@
 struct config {
     unsigned     connect_timeout_s;  // segundos para completar el connect al origen
     unsigned     idle_timeout_s;     // segundos sin tráfico antes de cortar; 0 = nunca
+    unsigned     max_connections;    // máximo de conexiones SOCKS simultáneas; 0 = sin límite
     bool         sniffer_enabled;    // disector de credenciales (POP3)
     LOG_LEVEL    log_level;          // nivel mínimo del logger de debug
 };
@@ -60,6 +62,7 @@ bool config_set_log_level(LOG_LEVEL level);
  * Claves (en minúsculas) y valores:
  *   connect_timeout  segundos, entero en [CONFIG_CONNECT_TIMEOUT_MIN_S, CONFIG_CONNECT_TIMEOUT_MAX_S]
  *   idle_timeout     segundos, entero en [0, CONFIG_IDLE_TIMEOUT_MAX_S]; 0 = sin timeout
+ *   max_connections  entero >= 0; 0 = sin límite
  *   sniffer          on | off
  *   log_level        DEBUG | INFO | ERROR | FATAL
  *

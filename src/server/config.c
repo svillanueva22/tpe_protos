@@ -12,6 +12,7 @@ void
 config_init(const bool sniffer_enabled) {
     cfg.connect_timeout_s = CONFIG_DEFAULT_CONNECT_TIMEOUT_S;
     cfg.idle_timeout_s    = CONFIG_DEFAULT_IDLE_TIMEOUT_S;
+    cfg.max_connections   = CONFIG_DEFAULT_MAX_CONNECTIONS;
     cfg.sniffer_enabled   = sniffer_enabled;
     cfg.log_level         = current_level;
 }
@@ -89,6 +90,8 @@ config_get_str(const char *key, char *out, const size_t outlen) {
         n = snprintf(out, outlen, "%u", cfg.connect_timeout_s);
     } else if (strcmp(key, "idle_timeout") == 0) {
         n = snprintf(out, outlen, "%u", cfg.idle_timeout_s);
+    } else if (strcmp(key, "max_connections") == 0) {
+        n = snprintf(out, outlen, "%u", cfg.max_connections);
     } else if (strcmp(key, "sniffer") == 0) {
         n = snprintf(out, outlen, "%s", cfg.sniffer_enabled ? "on" : "off");
     } else if (strcmp(key, "log_level") == 0) {
@@ -113,6 +116,11 @@ config_set_str(const char *key, const char *value) {
     if (strcmp(key, "idle_timeout") == 0) {
         return status_of(parse_uint(value, &v) && v <= CONFIG_IDLE_TIMEOUT_MAX_S
                          && config_set_idle_timeout((unsigned) v));
+    }
+    if (strcmp(key, "max_connections") == 0) {
+        if (!parse_uint(value, &v)) return CONFIG_STR_INVALID;
+        cfg.max_connections = (unsigned) v;
+        return CONFIG_STR_OK;
     }
     if (strcmp(key, "sniffer") == 0) {
         if (strcasecmp(value, "on") == 0) {

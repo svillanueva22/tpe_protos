@@ -1,377 +1,235 @@
-Protocolo de Management del proxy SOCKSv5
-TPE Protocolos de Comunicacion -- ITBA 2026/2
-Version 1.0
+ITBA - Protocolos de Comunicacion                   A. Blacker
+Trabajo Practico Especial                           B. Fernandez Pacheco
+Cuatrimestre 2026/2                                 C. Lanusse
+                                                    D. Villanueva
+                                                    Diciembre 2026
 
+
+              Protocolo de Monitoreo para un Proxy SOCKSv5              
+
+
+State of This Memo
+
+   Este documento describe el protocolo de administracion del proxy
+   SOCKSv5 desarrollado por el Grupo 14como Trabajo Practico Especial de
+   la materia Protocolos de Comunicacion 2do Cuatrimestre 2026.
+
+Tabla de Contenidos
+
+   1.  INTRODUCCION  . . . . . . . . . . . . . . . . . . . . . . . .   1
+   2.  TRANSPORTE  . . . . . . . . . . . . . . . . . . . . . . . . .   1
+   3.  FORMATO DE MENSAJE  . . . . . . . . . . . . . . . . . . . . .   1
+   4.  BANNER Y VERSION  . . . . . . . . . . . . . . . . . . . . . .   2
+   5.  AUTENTICACION   . . . . . . . . . . . . . . . . . . . . . . .   2
+   6.  COMANDOS (post-autenticacion)   . . . . . . . . . . . . . . .   2
+   7.  CODIGOS DE ERROR  . . . . . . . . . . . . . . . . . . . . . .   3
+   8.  EJEMPLO DE SESION   . . . . . . . . . . . . . . . . . . . . .   3
+   9.  CONSIDERACIONES DE SEGURIDAD  . . . . . . . . . . . . . . . .   4
 
 1. INTRODUCCION
 
    Este documento describe el protocolo de administracion remota del
-   servidor SOCKSv5 desarrollado para el TPE de la materia Protocolos 
-   de Comunicacipón. Permite a un administrador autenticado consultar 
-   metricas de operacion, administrar los usuarios conectados al servidor 
-   y modificar  parametros de configuracion en tiempo de ejecucion, 
-   sin necesidad de reiniciar el servidor.
-
-   El protocolo es en texto plano, con una linea por mensaje. Esta eleccion 
-   facilita el debuggeo manual y es de implementacion relativamente sencilla.
-
+   servidor proxy SOCKSv5 implementado para el TPE. Permite a un
+   administrador consultar metricas, administrar usuarios y leer o
+   modificar la configuracion en tiempo de ejecucion, sin reiniciar el
+   servidor.
 
 2. TRANSPORTE
 
-   El servidor escucha conexiones de management en un puerto TCP
-   separado del puerto SOCKS (por defecto: 8080). Ambos puertos son
-   atendidos por el mismo reactor de E/S no bloqueante del servidor.
-   No se utiliza UDP.
-
-   Las credenciales del administrador y el puerto de management se
-   configuran al iniciar el servidor mediante argumentos de linea de
-   comandos. Los argumentos para hacerlo son los siguientes:
-   -u para el usuario administrador, 
-   -P para el puerto,
-   -L para la direccion de escucha.
-
+   El protocolo corre sobre TCP, en un puerto separado del puerto SOCKS
+   (por defecto 8080), atendido por el mismo selector (no bloqueante)
+   que atiende las conexiones SOCKS.
 
 3. FORMATO DE MENSAJE
 
-   El protocolo es de texto plano. Cada mensaje ocupa exactamente una
-   linea terminada con LF (0x0A) o '\n'. La longitud maxima de una linea 
-   (incluyendo todos sus argumentos pero sin el LF final) es 255 caracteres; 
-   una linea que exceda ese limite es descartada y el servidor responde 
-   con ERR INVALID_ARGS.
-
-   Los caracteres validos son los ASCII imprimibles (0x20-0x7E). No se
-   soportan espacios dentro de un argumento: los argumentos no pueden
-   contener el caracter espacio (0x20).
-
-3.1. Formato de pedido
+   El protocolo es de texto plano, un mensaje por linea, terminada en
+   '\n' (LF, 0x0A). No se usa '\r\n'con el proposito de simplificar el
+   debuggeo manual con herramientas como nc o telnet, por ejemplo.
 
    Un mensaje de pedido (cliente -> servidor) tiene la forma:
 
-       COMANDO [arg1] [arg2] [arg3]\n
+       COMANDO [arg1] [arg2] ...
 
-   COMANDO y los argumentos estan separados por un unico espacio (0x20).
-   El numero maximo de tokens (comando + argumentos) por linea es 4. Es
-   decir, un comando puede tener como maximo 3 argumentos.
+   Comando y argumentos separados por un unico espacio. Los arguementos
+   con espacios no son soportados.
 
-3.2. Formato de respuesta -- respuesta simple
+   Un mensaje de respuesta (servidor -> cliente) puede tener dos
 
-   Una respuesta simple ocupa una sola linea y adopta una de estas 
-   tres formas:
+Blacker, et al.                    2026/2                     [Pagina 1]
+
+Grupo 14               Monitoreo Proxy SOCKSv5            Diciembre 2026
 
-   Exito sin payload:
 
-       OK\n
+   formatos:
 
-   Exito con un valor en la misma linea:
+       OK [payload]\n
 
-       OK <valor>\n
-
-   Error:
-
-       ERR <CODIGO> <descripcion>\n
-
-   El campo CODIGO es un string sin espacios (ver seccion 7). La
-   descripcion puede contener espacios y cumple puramente fines
-   informativos; el cliente no debe analizarla de manera programatica.
-
-3.3. Formato de respuesta -- listado multilinea
-
-   Para respuestas que contienen multiples elementos (listados), el
-   servidor utiliza el siguiente formato inspirado en POP3:
+   o, para respuestas de varias lineas (listas):
 
        OK\n
        linea 1\n
        linea 2\n
-         ...
        .\n
 
-   La linea formada por un unico punto (0x2E) seguido de LF marca el
-   fin del listado. El cliente sabe de antemano si un comando devuelve
-   un listado (por el tipo de comando que envio), de modo analogo a
-   como se hace en POP3.
+   (la linea con un unico '.' seguido de un '\n' marca el fin del
+   listado, analogo a POP3).
 
+   En caso de error:
 
-4. ESTABLECIMIENTO DE SESION Y BANNER
+       ERR <CODIGO> <mensaje de error>\n
 
-   Al aceptar una conexion TCP, el servidor envia de inmediato:
+4. BANNER Y VERSION
+
+   Al aceptar la conexion, el servidor envia inmediatamente:
 
        MGMT 1.0\n
 
-   El campo "MGMT" identifica el protocolo. El campo "1.0" inidica 
-   la version del protocolo.
-
-   El cliente debe leer el banner antes de enviar cualquier mensaje.
-   Si el numero de version mayor que reporta el servidor no coincide
-   con el que soporta el cliente, el cliente debe cerrar la conexion
-   sin autenticarse.
-
-   Hasta que el banner no haya sido enviado completamente, el servidor
-   no acepta datos del cliente.
-
+   El cliente debe verificar que la version mayor coincide con la que
+   soporta su implementacion antes de autenticarse.
 
 5. AUTENTICACION
 
-   Toda conexion comienza en estado no autenticado. El unico comando
-   valido en ese estado es AUTH. Cualquier otro comando recibido antes
-   de una autenticacion exitosa es respondido con ERR NOT_AUTHENTICATED
-   y la conexion permanece en estado no autenticado.
+   Toda conexion arranca sin autenticar. El unico comando valido antes
+   de autenticarse es el comando de autenticacion AUTH:
 
-5.1. Comando AUTH
+       AUTH <usuario> <password>
 
-   Pedido:
+   Respuestas: 'OK' si las credenciales son validas (pasan a estar
+   autenticadas para el resto de la conexion), 'ERR BAD_AUTH
+   credenciales invalidas' si no. Cualquier otro comando ejecutado antes
+   de un AUTH exitoso responde 'ERR NOT_AUTHENTICATED'.
 
-       AUTH <usuario> <password>\n
+   Las credenciales del administrador se configuran por linea de
+   comandos al levantar el servidor.
 
-   Respuestas:
+6. COMANDOS (post-autenticacion)
 
-       OK\n                                   -- autenticacion exitosa
-       ERR BAD_AUTH <descripcion>\n           -- credenciales incorrectas
+   METRICS
+       Devuelve, en formato de lista multilinea, las metricas
+       acumuladas: conexiones historicas, concurrentes, bytes
+       transferidos, fallos de autenticacion, y un conteo por
+       codigo de REP de SOCKS5.
 
-   Tras un AUTH exitoso, la conexion pasa al estado autenticado y
-   permanece en el hasta que se cierre la conexion. No existe
-   mecanismo de "logout" parcial: para cambiar de credenciales se debe
-   abrir una nueva conexion.
 
-   Las credenciales del administrador son distintas de las credenciales
-   de los usuarios del proxy SOCKS.
 
 
-6. COMANDOS (requieren autenticacion previa)
 
-6.1. METRICS
+Blacker, et al.                    2026/2                     [Pagina 2]
+
+Grupo 14               Monitoreo Proxy SOCKSv5            Diciembre 2026
 
-   Solicita las metricas de operacion acumuladas del proxy.
 
-   Pedido:
+   USERS LIST
+       Listado multilinea de usuarios configurados (sin mostrar
+       sus passwords).
 
-       METRICS\n
+   USERS ADD <usuario> <password>
+       Da de alta un usuario. ERR USER_EXISTS si ya existe.
 
-   Respuesta: listado multilinea. Cada linea tiene el formato:
+   USERS DEL <usuario>
+       Da de baja un usuario. ERR NOT_FOUND si no existe.
 
-       <clave>=<valor>\n
+   USERS PASSWD <usuario> <password>
+       Cambia la contrasena de un usuario existente. ERR NOT_FOUND si no
+       existe.
 
-   Las claves devueltas son:
+   CONFIG GET <clave>
+       Devuelve el valor actual de una clave de configuracion.
+       ERR NOT_FOUND si la clave no existe. Claves disponibles:
 
-       conexiones_historicas   -- total de conexiones SOCKS aceptadas
-                                  desde que el servidor arranco
-       conexiones_concurrentes -- conexiones SOCKS activas en este momento
-       bytes_totales           -- octetos transferidos en ambas
-                                  direcciones (cliente<->origen)
-       fallos_auth             -- intentos de autenticacion SOCKS
-                                  fallidos acumulados
+       log_level        nivel de log del servidor. Valores: DEBUG,
+                        INFO, ERROR, FATAL. Por defecto: INFO.
+       sniffer          habilita el sniffer de credenciales en texto
+                        plano. Valores: on, off. Por defecto: off.
+       max_connections  maximo de conexiones SOCKS simultaneas.
+                        Entero >= 0. 0 = sin limite. Por defecto: 500.
+       idle_timeout     inactividad maxima por conexion SOCKS, en
+                        segundos. 0 = deshabilitado. Por defecto: 300.
+       connect_timeout  tiempo maximo para completar el connect al
+                        origen, en segundos. Por defecto: 10.
 
-   Ejemplo:
+   CONFIG SET <clave> <valor>
+       Cambia el valor de una clave de configuracion en caliente.
+       ERR INVALID_ARGS si el valor no es valido para esa clave.
 
-       C: METRICS
-       S: OK
-       S: conexiones_historicas=42
-       S: conexiones_concurrentes=3
-       S: bytes_totales=1048576
-       S: fallos_auth=2
-       S: .
-
-6.2. Comandos de usuarios (USERS)
-
-   Todos los comandos USERS operan sobre la tabla de usuarios del proxy
-   SOCKS (los mismos que se autentican contra el proxy; no el
-   administrador de management).
-
-6.2.1. USERS LIST
-
-   Pedido:
-
-       USERS LIST\n
-
-   Respuesta: listado multilinea; cada linea contiene el nombre de un
-   usuario. Las contrasenas nunca se transmiten.
-
-   Ejemplo:
-
-       C: USERS LIST
-       S: OK
-       S: alice
-       S: bob
-       S: .
-
-6.2.2. USERS ADD
-
-   Da de alta un nuevo usuario del proxy.
-
-   Pedido:
-
-       USERS ADD <usuario> <password>\n
-
-   Respuestas:
-
-       OK\n                                -- usuario creado
-       ERR USER_EXISTS <descripcion>\n     -- el usuario ya existe
-       ERR INTERNAL_ERROR <descripcion>\n  -- sin capacidad para mas usuarios
-
-6.2.3. USERS DEL
-
-   Da de baja un usuario del proxy.
-
-   Pedido:
-
-       USERS DEL <usuario>\n
-
-   Respuestas:
-
-       OK\n                             -- usuario eliminado
-       ERR NOT_FOUND <descripcion>\n   -- el usuario no existe
-
-6.2.4. USERS PASSWD
-
-   Modifica la contrasena de un usuario existente del proxy.
-
-   Pedido:
-
-       USERS PASSWD <usuario> <nueva-password>\n
-
-   Respuestas:
-
-       OK\n                             -- contrasena actualizada
-       ERR NOT_FOUND <descripcion>\n   -- el usuario no existe
-
-6.3. Comandos de configuracion (CONFIG)
-
-   Permiten leer y modificar parametros del servidor en caliente, sin
-   reiniciarlo. Los cambios tienen efecto inmediato.
-
-6.3.1. CONFIG GET
-
-   Pedido:
-
-       CONFIG GET <clave>\n
-
-   Respuesta:
-
-       OK <valor>\n                     -- clave encontrada; valor en la misma linea
-       ERR NOT_FOUND <descripcion>\n   -- la clave no existe
-
-   Ejemplo:
-
-       C: CONFIG GET log_level
-       S: OK INFO
-
-6.3.2. CONFIG SET
-
-   Pedido:
-
-       CONFIG SET <clave> <valor>\n
-
-   Respuestas:
-
-       OK\n                                 -- valor actualizado
-       ERR NOT_FOUND <descripcion>\n       -- la clave no existe
-       ERR INVALID_ARGS <descripcion>\n    -- el valor no es valido para esa clave
-
-   Claves de configuracion soportadas:
-
-       log_level    -- nivel de registro; valores: DEBUG, INFO, WARNING, ERROR
-       sniffer      -- disector de credenciales en texto claro; valores: on, off
-
-   Ejemplo:
-
-       C: CONFIG SET sniffer off
-       S: OK
-
-6.4. QUIT
-
-   Cierra la sesion de management de forma ordenada.
-
-   Pedido:
-
-       QUIT\n
-
-   Respuesta:
-
-       OK\n
-
-   Tras enviar el OK, el servidor cierra la conexion. El cliente debe
-   leer el OK antes de cerrar su propio socket.
-
+   QUIT
+       Cierra la conexion de management de forma correcta.
+       Responde 'OK' y el servidor hace shutdown() del lado de
+       escritura.
 
 7. CODIGOS DE ERROR
 
-   Todos los errores tienen la forma "ERR <CODIGO> <descripcion>".
-   Los codigos definidos son:
+   BAD_COMMAND         -- el comando no existe
+   BAD_AUTH             -- usuario o password incorrectos
+   NOT_AUTHENTICATED    -- comando que requiere AUTH previo
+   INVALID_ARGS         -- cantidad o formato de argumentos invalido
+   NOT_FOUND            -- recurso (usuario, clave de config) no existe
+   USER_EXISTS          -- alta de un usuario que ya existe
+   INTERNAL_ERROR        -- error interno del servidor
 
-   BAD_COMMAND        -- el comando no existe o no se reconoce
-   BAD_AUTH           -- las credenciales de AUTH son incorrectas
-   NOT_AUTHENTICATED  -- se envio un comando que requiere AUTH previo
-   INVALID_ARGS       -- cantidad o formato de argumentos incorrecto,
-                         o valor no valido para una clave de CONFIG
-   NOT_FOUND          -- el recurso solicitado no existe (usuario,
-                         clave de configuracion)
-   USER_EXISTS        -- se intento dar de alta un usuario ya existente
-   INTERNAL_ERROR     -- error interno del servidor (sin recursos, etc.)
+8. EJEMPLO DE SESION
 
 
-8. EJEMPLO DE SESION COMPLETA
 
-   A continuacion se muestra una sesion de ejemplo en la que el cliente
-   se conecta, se autentica, consulta metricas, agrega un usuario, cambia
-   su contrasena, lista los usuarios, cambia un parametro de configuracion
-   y finalmente cierra la sesion.
 
-   Las lineas que comienzan con "S:" son enviadas por el servidor; las
-   que comienzan con "C:" son enviadas por el cliente.
+
+Blacker, et al.                    2026/2                     [Pagina 3]
+
+Grupo 14               Monitoreo Proxy SOCKSv5            Diciembre 2026
+
 
    S: MGMT 1.0
    C: AUTH admin secreto123
    S: OK
    C: METRICS
    S: OK
-   S: conexiones_historicas=14
-   S: conexiones_concurrentes=2
-   S: bytes_totales=204800
-   S: fallos_auth=1
+   S: conexiones_historicas=42
+   S: conexiones_concurrentes=3
+   S: bytes_totales=1048576
+   S: fallos_auth=2
    S: .
-   C: USERS ADD pepe clave456
-   S: OK
-   C: USERS PASSWD pepe nuevaclave
-   S: OK
-   C: USERS LIST
-   S: OK
-   S: alice
-   S: pepe
-   S: .
-   C: CONFIG SET sniffer off
-   S: OK
-   C: CONFIG GET log_level
-   S: OK INFO
-   C: USERS DEL alice
+   C: USERS ADD pepe 1234
    S: OK
    C: QUIT
    S: OK
 
+9. CONSIDERACIONES DE SEGURIDAD
 
-9. MANEJO DE ERRORES DE RED Y CIERRE ABRUPTO
-
-   Si el cliente cierra la conexion sin enviar QUIT, el servidor libera
-   los recursos asociados a esa conexion sin ninguna accion adicional.
-
-   Si el servidor detecta un error de escritura o lectura en el socket,
-   cierra la conexion de su lado. El cliente debe tratar cualquier error
-   de red como un cierre abrupto de sesion.
-
-   Una linea recibida que supere 255 octetos es descartada; el servidor
-   responde ERR INVALID_ARGS y sigue leyendo la conexion (no la cierra).
+   Las credenciales viajan en texto plano: se asume que el puerto de
+   management se expone solo en una interfaz de confianza (loopback o
+   red interna), igual que asume el enunciado del TPE. No es un
+   requisito de esta entrega cifrar el canal.
 
 
-10. CONSIDERACIONES DE SEGURIDAD
 
-   Las credenciales del administrador y de los usuarios del proxy viajan
-   en texto plano. Se asume que el puerto de management se expone
-   unicamente en una interfaz de confianza (loopback o red interna
-   controlada). Exponerlo en una interfaz publica es responsabilidad del
-   operador.
 
-   El protocolo no ofrece cifrado ni integridad criptografica. Para un
-   entorno de produccion se recomienda tunelizar la conexion de
-   management sobre SSH o una VPN.
 
-   No hay limite explicito de intentos de autenticacion fallidos en este
-   protocolo; implementar rate-limiting o bloqueo temporal queda a cargo
-   del servidor.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Blacker, et al.                    2026/2                     [Pagina 4]
