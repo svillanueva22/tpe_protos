@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <netdb.h>
 #include <sys/socket.h>
+#include <time.h>
 
 #include "buffer.h"
 #include "selector.h"
@@ -116,6 +117,7 @@ struct socks5 {
     buffer                        write_buffer;
 
     unsigned                      references;
+    time_t                        last_activity;
     struct socks5                *next;
 };
 
@@ -131,6 +133,11 @@ socksv5_pool_destroy(void);
 
 void socks5_ref(struct socks5 *s);
 void socks5_unref(struct socks5 *s);
+
+unsigned socks5_get_max_connections(void);
+void     socks5_set_max_connections(unsigned max);
+unsigned socks5_get_idle_timeout(void);
+void     socks5_set_idle_timeout(unsigned secs);
 
 /** handler a usar al registrar origin_fd en el selector */
 const struct fd_handler *

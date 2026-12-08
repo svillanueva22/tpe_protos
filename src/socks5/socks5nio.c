@@ -336,9 +336,11 @@ static const struct state_definition client_statbl[] = {
 // Pool de struct socks5
 ////////////////////////////////////////////////////////////////////////////////
 
-static const unsigned  max_pool  = 500;
-static unsigned        pool_size = 0;
-static struct socks5  *pool      = NULL;
+static unsigned  max_connections  = 500;   /* 0 = ilimitado */
+static unsigned  g_active_conns   = 0;
+static unsigned  g_idle_timeout   = 0;     /* segundos; 0 = deshabilitado */
+static unsigned  pool_size        = 0;
+static struct socks5 *pool        = NULL;
 
 static struct socks5 *
 socks5_new(const int client_fd) {
@@ -369,7 +371,9 @@ socks5_new(const int client_fd) {
     buffer_init(&ret->read_buffer,  N(ret->raw_buff_a), ret->raw_buff_a);
     buffer_init(&ret->write_buffer, N(ret->raw_buff_b), ret->raw_buff_b);
 
-    ret->references = 1;
+    ret->references    = 1;
+    ret->last_activity = time(NULL);
+    g_active_conns++;
     metrics_conn_open();
     return ret;
 }
@@ -394,7 +398,8 @@ socks5_unref(struct socks5 *s) {
         s->origin_resolution = NULL;
     }
     metrics_conn_close();
-    if(pool_size < max_pool) {
+    if(g_active_conns > 0) g_active_conns--;
+    if(pool_size < max_connections) {
         s->next = pool;
         pool    = s;
         pool_size++;
@@ -402,6 +407,11 @@ socks5_unref(struct socks5 *s) {
         free(s);
     }
 }
+
+unsigned socks5_get_max_connections(void) { return max_connections; }
+void     socks5_set_max_connections(unsigned m) { max_connections = m; }
+unsigned socks5_get_idle_timeout(void)   { return g_idle_timeout; }
+void     socks5_set_idle_timeout(unsigned s) { g_idle_timeout = s; }
 
 void
 socksv5_pool_destroy(void) {
@@ -451,6 +461,11 @@ socksv5_passive_accept(struct selector_key *key) {
     if(selector_fd_set_nio(client) == -1) {
         goto fail;
     }
+    if(max_connections > 0 && g_active_conns >= max_connections) {
+        LOG(INFO, "max_connections alcanzado (%u), conexion rechazada", max_connections);
+        close(client);
+        return;
+    }
     state = socks5_new(client);
     if(state == NULL) {
         goto fail;
@@ -473,9 +488,16 @@ socksv5_done(struct selector_key *key);
 
 static void
 socksv5_read(struct selector_key *key) {
-    struct state_machine *stm   = &ATTACHMENT(key)->stm;
+    struct socks5 *s = ATTACHMENT(key);
+    time_t now = time(NULL);
+    if(g_idle_timeout > 0 && now != (time_t)-1
+       && (unsigned)(now - s->last_activity) > g_idle_timeout) {
+        socksv5_done(key);
+        return;
+    }
+    s->last_activity = now;
+    struct state_machine *stm   = &s->stm;
     const enum socks_v5state st = stm_handler_read(stm, key);
-
     if(SOCKS_ERROR == st || SOCKS_DONE == st) {
         socksv5_done(key);
     }
@@ -483,9 +505,16 @@ socksv5_read(struct selector_key *key) {
 
 static void
 socksv5_write(struct selector_key *key) {
-    struct state_machine *stm   = &ATTACHMENT(key)->stm;
+    struct socks5 *s = ATTACHMENT(key);
+    time_t now = time(NULL);
+    if(g_idle_timeout > 0 && now != (time_t)-1
+       && (unsigned)(now - s->last_activity) > g_idle_timeout) {
+        socksv5_done(key);
+        return;
+    }
+    s->last_activity = now;
+    struct state_machine *stm   = &s->stm;
     const enum socks_v5state st = stm_handler_write(stm, key);
-
     if(SOCKS_ERROR == st || SOCKS_DONE == st) {
         socksv5_done(key);
     }

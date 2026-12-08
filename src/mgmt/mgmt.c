@@ -15,6 +15,7 @@
 #include "logger.h"
 #include "mgmt.h"
 #include "mgmt_parse.h"
+#include "socks5nio.h"
 
 #define MGMT_WBUF_SIZE 2048
 #define MGMT_ADMIN_MAX 64
@@ -70,13 +71,30 @@ static void metrics_get(char *out, size_t outcap) {
 }
 
 static int config_get(const char *key, char *out, size_t outcap) {
-    if (strcmp(key, "log_level") == 0) { snprintf(out, outcap, "INFO"); return 0; }
-    if (strcmp(key, "sniffer") == 0)   { snprintf(out, outcap, "off");  return 0; }
+    if (strcmp(key, "log_level")       == 0) { snprintf(out, outcap, "INFO"); return 0; }
+    if (strcmp(key, "sniffer")         == 0) { snprintf(out, outcap, "off");  return 0; }
+    if (strcmp(key, "max_connections") == 0) {
+        snprintf(out, outcap, "%u", socks5_get_max_connections()); return 0;
+    }
+    if (strcmp(key, "timeout")         == 0) {
+        snprintf(out, outcap, "%u", socks5_get_idle_timeout()); return 0;
+    }
     return -1;
 }
 static int config_set(const char *key, const char *value) {
-    (void) key; (void) value;
-    return 0;
+    char *end;
+    if (strcmp(key, "max_connections") == 0) {
+        unsigned long v = strtoul(value, &end, 10);
+        if (*end != '\0') return -1;
+        socks5_set_max_connections((unsigned)v); return 0;
+    }
+    if (strcmp(key, "timeout") == 0) {
+        unsigned long v = strtoul(value, &end, 10);
+        if (*end != '\0') return -1;
+        socks5_set_idle_timeout((unsigned)v); return 0;
+    }
+    if (strcmp(key, "log_level") == 0 || strcmp(key, "sniffer") == 0) return 0;
+    return -1;
 }
 
 struct mgmt_conn {
