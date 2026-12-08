@@ -228,7 +228,7 @@ agregar que un TP, hoy en día no nos parece la mejor alternativa de aprendizaje
 
 Hoy en día, entender los conceptos fundamentales de las cosas, el Por Qué y Para Qué, nos parece mucho más importante que el Cómo, y eso es también lo que esperaríamos en nuestras materias. Tenemos la suerte de que el Cómo ya no importa tanto, y como ingenieros podemos concentrar todos nuestros recursos en armar y diseñar soluciones, sin perder tanto tiempo en la implementación. 
 
-Pudimos aprovechar este TP como una instancia de aprendizaje, para ver aplicaciones reales de los conceptos vistos en clase y aprender a usar de manera eficiente las herramientas de las que disponemos para hacerlo.
+Pudimos aprovechar este TPE como una instancia de aprendizaje, para ver aplicaciones reales de los conceptos vistos en clase y aprender a usar de manera eficiente las herramientas de las que disponemos para hacerlo.
 ---
 
 ## 7. Ejemplos de prueba
@@ -654,19 +654,19 @@ consideraciones de seguridad, claves de configuración) está documentado en `do
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                         socks5d                                  │
-│                                                                  │
-│  ┌────────────┐   ┌──────────────┐   ┌─────────────────────┐   │
-│  │ src/server │   │  src/socks5  │   │     src/mgmt        │   │
-│  │  main.c    │   │  socks5nio.c │   │  mgmt.c             │   │
-│  │  args.c    │   │  hello.c     │   └─────────────────────┘   │
+│                         socks5d                                 │
+│                                                                 │
+│  ┌────────────┐   ┌──────────────┐   ┌─────────────────────┐    │
+│  │ src/server │   │  src/socks5  │   │     src/mgmt        │    │
+│  │  main.c    │   │  socks5nio.c │   │  mgmt.c             │    │
+│  │  args.c    │   │  hello.c     │   └─────────────────────┘    │
 │  │  users.c   │   │  auth.c      │                              │
-│  │  metrics.c │   │  request.c   │   ┌─────────────────────┐   │
-│  │  accesslog │   │  resolv.c    │   │     src/utils       │   │
-│  └────────────┘   │  connecting.c│   │  logger.c           │   │
-│                   │  copy.c      │   │  util.c             │   │
-│                   └──────────────┘   └─────────────────────┘   │
-│                                                                  │
+│  │  metrics.c │   │  request.c   │   ┌─────────────────────┐    │
+│  │  accesslog │   │  resolv.c    │   │     src/utils       │    │
+│  └────────────┘   │  connecting.c│   │  logger.c           │    │
+│                   │  copy.c      │   │  util.c             │    │
+│                   └──────────────┘   └─────────────────────┘    │
+│                                                                 │
 │  ┌────────────────────────────────────────────────────────────┐ │
 │  │                       src/lib  (cátedra)                   │ │
 │  │  selector.c   buffer.c   stm.c   parser.c   netutils.c     │ │
@@ -691,23 +691,23 @@ HELLO_READ ──► HELLO_WRITE
                           REQUEST_READ
                                │
                ┌───────────────┴───────────────┐
-           FQDN│                           IP/IPv6│
+           FQDN│                               │IP/IPv6
                ▼                               ▼
        REQUEST_RESOLV                    connecting_start()
        (thread getaddrinfo)                    │
                │                               │
                └───────────────┬───────────────┘
-                                ▼
+                               ▼
                       REQUEST_CONNECTING
                       (suscripto OP_WRITE)
-                                │
-                                ▼
+                               │
+                               ▼
                          REQUEST_WRITE
-                                │
-                                ▼
+                               │
+                               ▼
                               COPY
-                                │
-                     ┌──────────┴──────────┐
-                     ▼                     ▼
+                               │
+                     ┌─────────┴──────────┐
+                     ▼                    ▼
                 SOCKS_DONE           SOCKS_ERROR
 ```
