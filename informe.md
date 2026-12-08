@@ -112,7 +112,7 @@ Se eligió texto sobre binario para simplificar el debuggeo. De esta manera
 un administrador podría conectarse con una herramienta como `netcat`.
 Además, el cliente `mgmt-client` provee un CLI con sus propios comandos.
 
-El protocolo está documentado en detalle en `docs/rfc-monitoreo.txt`.
+El protocolo está documentado en detalle en `rfc-monitoreo.txt`.
 
 ### 2.6 Estado COPY y half-close
 
