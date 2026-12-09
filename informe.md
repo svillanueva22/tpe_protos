@@ -92,17 +92,11 @@ el siguiente mapeo:
 | `ATYP` no soportado | `0x08` |
 | Otros / internos | `0x01` |
 
-(Ver limitación documentada en §4 sobre ECONNREFUSED.)
-
 ### 2.4 Autenticación (RFC 1929)
 
-Tras la negociación de métodos de autentiación, el servidor verifica las credenciales 
-contra la tabla de usuarios con `users_check` y responde `0x01 0x00` (OK) o 
-`0x01 0x01` (fallo) y cierra la conexión en caso de fallo.
+Tras la negociación de métodos de autentiación, el servidor verifica las credenciales  contra la tabla de usuarios con `users_check` y responde `0x01 0x00` (OK) o `0x01 0x01` (fallo) y cierra la conexión en caso de fallo.
 
-La tabla de usuarios soporta hasta 10 entradas (definición en `args.h`), cargadas
-al inicio con `-u nombre:clave`. La gestión se realiza con el
-protocolo de management (ver §2.6 y limitación en §4).
+La tabla de usuarios soporta hasta 10 entradas (definición en `args.h`), cargadas al inicio con `-u nombre:clave`. La gestión se realiza con el protocolo de management (ver §2.5).
 
 ### 2.5 Protocolo de monitoreo
 
@@ -221,11 +215,11 @@ Aquí es donde aparece el concepto de "responsabilidad de código" y el nuevo de
 como ingenieros y como dueños del código que producimos. Creemos que debemos usar IA para hacer nuestros trabajos, pero no solo usarla mucho, sino que también hacerlo de manera correcta. No porque sea más simple de esta manera, si no que también porque es lo que hoy se usa en la industria y lo que deberemos usar (y ya estamos usando) en nuestros primeros trabajos. Con esto nos referimos a que no hay que negarnos a la realidad de hoy en dia, sino aprovecharla e intentar destacar frente al uso de la misma.
 
 El desafío entonces está en poder usar todas las herramientas que tenemos a disposición, pero sin perder el contacto con el código que estamos creando a nuestro nombre y cuyas consecuencias deberemos asumir personalmente. 
+
 Creemos que es de crucial importancia poder entender como funcionan los sistemas que diseñamos, poder iterar sobre 
 ellos y poder arreglarlo ante errores y fallos. No solo esto, si no que también poder presentar el proyecto a otros e incluso venderlo. Al final del día, la IA debe seguir siendo una herramienta, nunca una necesidad.
 
-Dicho esto, y cometiendo la falta que comete quien señala una falencia sin aportar una solución, también querríamos
-agregar que los TPs, como los tratamos tradicionalmente, hoy en día no nos parece la mejor alternativa de aprendizaje académico. Sentarnos a hacer las cosas por nuestra cuenta resultaba ser una gran oportunidad de aprendizaje hace uno o dos años (tal vez hasta hace 6 meses incluso) pero hoy creemos que hay mejor maneras de sacarle provecho al privilegio que tenemos de estar en una misma clase con expertos en las materias que vemos. Tal vez en vez de desarrollar proyectos grandes con IA en nuestras casas y esperar una devolución escrita dos semanas después, podríamos implementar pequeñas soluciones en los talleres con los docentes, pensando y viendo los conceptos de las materias puestos en práctica en la vida real, entendiendo como los analizan y trabajan los expertos.
+Dicho esto, y cometiendo la falta que comete quien señala una falencia sin aportar una solución, también querríamos agregar que los TPs, como los tratamos tradicionalmente, hoy en día no nos parece la mejor alternativa de aprendizaje académico. Sentarnos a hacer las cosas por nuestra cuenta resultaba ser una gran oportunidad de aprendizaje hace uno o dos años (tal vez hasta hace 6 meses incluso) pero hoy creemos que hay mejor maneras de sacarle provecho al privilegio que tenemos de estar en una misma clase con expertos en las materias que vemos. Tal vez en vez de desarrollar proyectos grandes con IA en nuestras casas y esperar una devolución escrita dos semanas después, podríamos implementar pequeñas soluciones en los talleres con los docentes, pensando y viendo los conceptos de las materias puestos en práctica en la vida real, entendiendo como los analizan y trabajan los expertos.
 
 Hoy en día, entender los conceptos fundamentales de las cosas, el Por Qué y Para Qué, nos parece mucho más importante que el Cómo, y eso es también lo que esperaríamos en nuestras materias. Tenemos la suerte de que el Cómo ya no importa tanto, y como ingenieros podemos concentrar todos nuestros recursos en armar y diseñar soluciones, sin perder tanto tiempo en la implementación. Seguramente, si no usáramos IA para hacer este trabajo aprenderíamos más, nos toparíamos con problemas que solo podríamos resolver buscando documentación, leyendo RFCs, tocando código. Las preguntas que nos hacemos simplemente es: ¿Sigue siendo esta la mejor manera de aprender hoy en día? ¿Va a ser esta la manera en la que trabajemos en nuestra vida profesional? La IA no debe ser enemiga del aprendizaje, al contrario, creemos que puede ser una herramienta para potenciar nuestro aprendizaje y nuestras capacidades. Solo hay que trabajar en como lograr eso. 
 
