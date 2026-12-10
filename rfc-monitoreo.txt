@@ -100,8 +100,11 @@ Grupo 14               Monitoreo Proxy SOCKSv5            Diciembre 2026
    credenciales invalidas' si no. Cualquier otro comando ejecutado antes
    de un AUTH exitoso responde 'ERR NOT_AUTHENTICATED'.
 
-   Las credenciales del administrador se configuran por linea de
-   comandos al levantar el servidor.
+   Las credenciales del administrador se configuran con la opcion -a
+   al levantar el servidor (ej. -a admin:miclave). Si management
+   escucha en loopback (default: 127.0.0.1) y no se pasa -a, se
+   aplican las credenciales por defecto admin:admin. Si se usa -L
+   con una direccion no-loopback, es obligatorio pasar -a.
 
 6. COMANDOS (post-autenticacion)
 
@@ -122,10 +125,11 @@ Grupo 14               Monitoreo Proxy SOCKSv5            Diciembre 2026
    METRICS
        Devuelve en formato de lista multilinea las metricas
        acumuladas. Cada linea tiene la forma 'clave=valor', donde
-       valor es un entero decimal sin signo. Las claves incluyen:
-       conexiones_historicas, conexiones_concurrentes, bytes_totales,
-       fallos_auth, y un conteo por codigo de REP de SOCKS5
-       (rep_0x00, rep_0x01, etc.).
+       valor es un entero decimal sin signo. Las claves son:
+       conexiones_historicas, conexiones_concurrentes, conexiones_pico,
+       bytes_cliente_a_origen, bytes_origen_a_cliente, bytes_totales,
+       auth_ok, fallos_auth, rep_0x00, rep_0x01, rep_0x02, rep_0x03,
+       rep_0x04, rep_0x05, rep_0x06, rep_0x07, rep_0x08.
 
    USERS LIST
        Listado multilinea de usuarios configurados, un nombre por
@@ -189,7 +193,7 @@ Grupo 14               Monitoreo Proxy SOCKSv5            Diciembre 2026
 8. EJEMPLO DE SESION
 
    S: MGMT 1.0
-   C: AUTH admin secreto123
+   C: AUTH admin admin
    S: OK
    C: METRICS
    S: OK

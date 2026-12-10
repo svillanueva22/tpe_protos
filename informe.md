@@ -33,9 +33,9 @@ El ciclo de vida del servidor es el:
 
 ```
 parse_args → setup sockets pasivos (SOCKS + management, IPv4 e IPv6, O_NONBLOCK)
-           → selector_init / selector_new(1024)
+           → select_init / select_new(1024)
            → register(pasivos, OP_READ)
-           → loop selector_select() hasta SIGINT/SIGTERM
+           → loop select_select() hasta SIGINT/SIGTERM
            → cleanup
 ```
 
@@ -69,7 +69,7 @@ Como método de autenticación se acepta únicamente el método `0x02`
 
 Como la resolución de nombres es un proceso intrínsecamente bloquenate, su ejecución
 se hace en un thread aparte, para mantener al servidor no bloqueante. Cuando termina,
-despierta al selector usando `SIGALARM` y el proceso principal lo trata como un write
+despierta al select usando `SIGALARM` y el proceso principal lo trata como un write
 cualquiera. De esta manera, la creación del thread paralelo ocurre de manera 
 transparente para el proceso principal.
 
@@ -135,14 +135,17 @@ Si el cliente mandaba el mensaje de hello y el de auth en un solo
 `write()` TCP, el servidor procesaba el hello y luego se quedaba esperando
 que llegue el auth que ya tenía en el buffer.
 
-Cuando el servidor termina `HELLO_READ` y pasa a `HELLO_WRITE`, cambia el interés
-del fd a `OP_WRITE`. El auth ya está en el buffer del kernel, pero no pasa al
-buffer de la aplicación hasta no hacer recv. Si el cliente espera la respuesta de 
-auth antes de seguir, ambos lados quedan bloqueados esperándose mutuamente.
+Cuando el servidor termina `HELLO_READ` y pasa a `HELLO_WRITE`, el interés
+del fd cambia a `OP_WRITE`. Los bytes del auth ya estaban en el **buffer de la aplicación**, leído 
+con el hello con el `recv()`. Al cambiar el interés a `OP_WRITE`,
+el select no vuelve a llamar al handler de lectura, así que los bytes del auth
+quedaban en el buffer hasta el próximo ciclo. Si un cliente se quedaba esperando
+la respuesta de auth antes de seguir, ambos lados quedan bloqueados esperándose
+entre sí.
 
 Para corregirlo, al entrar a `auth_read_init`, si el buffer de
 lectura ya contiene datos (bytes del auth que vinieron con el hello) se procesan
-sin esperar el próximo ciclo del selector.
+en el mismo momento.
 
 ### 3.2 Límite de FD_SETSIZE
 
@@ -166,13 +169,15 @@ access log (`accesslog_write`) incluye el destino de la conexión (`dest_ip`).
 
 ### 3.4 Crecimiento indefinido del pool_size
 
-El código de la cátedra no decrementaba `pool_size` al sacar una entrada del
-pool, lo que hacía que el contador creciera indefinidamente.`.
+El código provisto por la cátedra no decrementaba `pool_size` al sacar una entrada del
+pool, lo que hacía que el contador creciera indefinidamente. Se corrigió
+añadiendo `pool_size--` en `socks5_new()` al eliminar una entrada del pool
+(`socks5nio.c`).
 
 ### 3.5 Mezcla de contadores de métricas entre conexiones
 
-El módulo de management (mgmt.c) llevaba sus propios contadores en una variable global 
-en paralelo a los de metrics.c. 
+El módulo de management (`mgmt.c`) llevaba sus propios contadores en una variable global 
+en paralelo a los de `metrics.c`. 
 Luego, el comando METRICS devolvía ese propio contador, distinto al estado real. 
 Se eliminó la variable global y se hizo que mgmt consutle directamente metrics_get(&m), 
 teniendo una única fuente de verdad para las métricas del servidor.
@@ -183,14 +188,14 @@ teniendo una única fuente de verdad para las métricas del servidor.
 
 | Limitación | Detalle |
 |---|---|
-| FD_SETSIZE = 1024 | El selector usa `select()`. El límite real medido es **508 conexiones simultáneas**. El default `max_connections=500` mantiene 8 FDs de margen. |
+| FD_SETSIZE = 1024 | Se usa `select()` como selector. El límite real medido es **508 conexiones simultáneas**. El default `max_connections=500` mantiene 8 FDs de margen. |
 
 ---
 
 ## 5. Posibles extensiones
 
 1. **Reemplazar `select()` por `poll()`/`epoll()`**: cambio interno en
-   `src/lib/selector.c` sin modificar la API pública. Permitiría escalar a miles de conexiones simultáneas.
+   `src/lib/select.c` sin modificar la API pública. Permitiría escalar a miles de conexiones simultáneas.
 
 2. **Cifrado del canal de management**: Las credenciales del
    administrador hoy viajan en texto plano sin cifrar; aceptable solo en loopback.
@@ -211,8 +216,8 @@ en la realización de nuestros TPs. Fuimos aprendiendo a usarla como herramienta
 importante que hicimos desde marzo a hoy es comenzar a usarla para hacer mejores trabajos, y no solo para hacerlos más rápido 
 y con menor esfuerzo.
 
-Aquí es donde aparece el concepto de "responsabilidad de código" y el nuevo desafío que se nos presenta
-como ingenieros y como dueños del código que producimos. Creemos que debemos usar IA para hacer nuestros trabajos, pero no solo usarla mucho, sino que también hacerlo de manera correcta. No porque sea más simple de esta manera, si no que también porque es lo que hoy se usa en la industria y lo que deberemos usar (y ya estamos usando) en nuestros primeros trabajos. Con esto nos referimos a que no hay que negarnos a la realidad de hoy en dia, sino aprovecharla e intentar destacar frente al uso de la misma.
+Acá es donde aparece el concepto de "responsabilidad de código" y el nuevo desafío que se nos presenta
+como ingenieros y como dueños del código que producimos. Creemos que debemos usar IA para hacer nuestros trabajos, pero no solo usarla mucho, sino que también hacerlo de manera correcta. No porque sea más simple de esta manera, si no que también porque es lo que hoy se usa en la industria y lo que deberemos usar (y ya estamos usando) en nuestros primeros trabajos. Con esto nos referimos a que no queremos negarnos a la realidad de hoy en dia, sino aprovecharla e intentar destacar frente al uso de la misma.
 
 El desafío entonces está en poder usar todas las herramientas que tenemos a disposición, pero sin perder el contacto con el código que estamos creando a nuestro nombre y cuyas consecuencias deberemos asumir personalmente. 
 
@@ -291,7 +296,7 @@ s.close()
 ```
 
 **Resultado observado:** `05020100` (respuesta al hello seguida de respuesta auth OK).
-Ambos mensajes se procesan en el mismo ciclo del selector.
+Ambos mensajes se procesan en el mismo ciclo del select.
 
 
 ---
@@ -299,7 +304,9 @@ Ambos mensajes se procesan en el mismo ciclo del selector.
 ### Caso 4 — Management
 
 ```bash
-# El administrador por defecto es admin:admin (solo en loopback)
+# Las credenciales por defecto (admin:admin) se activan cuando management
+# escucha en loopback (-L 127.0.0.1 ).
+# Con -L en otra dirección el servidor exige -a <admin>:<pass>.
 ./mgmt-client -u admin -p admin metrics
 ```
 
@@ -429,9 +436,9 @@ para medir cómo escala el throughput con la carga.
 | 400 | 68.8 MB/s | 172 KB/s |
 | 500 | 71.2 MB/s | 142 KB/s |
  
-El throughput total se satura en **~65–72 MB/s** a partir de N=25, limitado por el
-`select()` monohilo. El throughput por conexión cae ~118× entre N=1 y N=500,
-consistente con un reparto equitativo de 1/N del tiempo del selector.
+A partir de N=25 el total se satura en alrededor de **~65–72 MB/s**,
+comportamiento consistente con el `select()` monohilo repartiendo tiempo entre
+conexiones (throughput por conexión cae ~118× entre N=1 y N=500).
  
 ---
  
@@ -577,10 +584,16 @@ Flags de compilación:
 | `-L <addr>` | Dirección donde escucha management | `127.0.0.1` |
 | `-P <port>` | Puerto de management | `8080` |
 | `-u <user>:<pass>` | Usuario del proxy (repetible, hasta 10) | |
+| `-a <admin>:<pass>` | Credenciales del administrador de management | `admin:admin` (solo si `-L` es loopback) |
 
 Si no se especifica `-l`, el servidor escucha en `0.0.0.0:1080` (IPv4) y `:::1080`
 (IPv6) simultáneamente. `IPV6_V6ONLY` está activado para que `::` no capture
 también el tráfico IPv4, permitiendo bindear ambas familias al mismo puerto.
+
+**Configuración en runtime:** Los parámetros `max_connections`, `idle_timeout`,
+`connect_timeout` y `log_level` se pueden leer y modificar en runtime
+usando `CONFIG GET` / `CONFIG SET` del protocolo de management
+(ver `rfc-monitoreo.txt` §6).
 
 ### Opciones de `mgmt-client`
 
@@ -614,28 +627,28 @@ también el tráfico IPv4, permitiendo bindear ambas familias al mismo puerto.
 
 ```bash
 # Consultar métricas
-./mgmt-client -u admin -p secreto metrics
+./mgmt-client -u admin -p admin metrics
 
 # Listar usuarios del proxy
-./mgmt-client -u admin -p secreto users list
+./mgmt-client -u admin -p admin users list
 
 # Agregar un usuario
-./mgmt-client -u admin -p secreto users add nuevouser nuevapass
+./mgmt-client -u admin -p admin users add nuevouser nuevapass
 
 # Eliminar un usuario
-./mgmt-client -u admin -p secreto users del nuevouser
+./mgmt-client -u admin -p admin users del nuevouser
 
 # Cambiar la contraseña de un usuario
-./mgmt-client -u admin -p secreto users passwd nuevouser otraclave
+./mgmt-client -u admin -p admin users passwd nuevouser otraclave
 
 # Leer una clave de configuración
-./mgmt-client -u admin -p secreto config get log_level
+./mgmt-client -u admin -p admin config get log_level
 
 # Cambiar nivel de log en runtime (sin reiniciar)
-./mgmt-client -u admin -p secreto config set log_level DEBUG
+./mgmt-client -u admin -p admin config set log_level DEBUG
 
 # Cerrar la sesión de management
-./mgmt-client -u admin -p secreto quit
+./mgmt-client -u admin -p admin quit
 ```
 
 El protocolo completo (formato de mensajes, códigos de error, estados de sesión,
@@ -664,7 +677,7 @@ consideraciones de seguridad, claves de configuración) está documentado en `do
 │                                                                 │
 │  ┌────────────────────────────────────────────────────────────┐ │
 │  │                       src/lib  (cátedra)                   │ │
-│  │  selector.c   buffer.c   stm.c   parser.c   netutils.c     │ │
+│  │  select.c   buffer.c   stm.c   parser.c   netutils.c       │ │
 │  └────────────────────────────────────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────────┘
 
