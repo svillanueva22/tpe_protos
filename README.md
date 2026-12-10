@@ -12,7 +12,7 @@ IPv6 y nombres de dominio, un protocolo propio de monitoreo/configuración y su 
 |----------|-----------|
 | Guía para agentes de código y requisitos del TP | `AGENTS.md` |
 | Protocolo de management (documentación RFC) | `rfc-monitoreo.txt` |
-| Informe | `informe_final_grupo14.pdf` |
+| Informe | `informe_tpe_grupo14.pdf` |
 | Código de la cátedra (selector, buffer, parser, stm, …) | `src/lib/` |
 | Utilidades de clase (logger, sockets bloqueantes del cliente) | `src/utils/` |
 | Servidor `socks5d` | `src/server/` (main, args, config, métricas, access log, usuarios), `src/socks5/` (máquina de estados de cada conexión), `src/mgmt/` (protocolo de management) |
