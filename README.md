@@ -10,7 +10,6 @@ IPv6 y nombres de dominio, un protocolo propio de monitoreo/configuración y su 
 
 | Material | Ubicación |
 |----------|-----------|
-| Enunciado | `docs/20262-r0.txt` |
 | Guía para agentes de código y requisitos del TP | `AGENTS.md` |
 | Protocolo de management (documentación RFC) | `rfc-monitoreo.txt` |
 | Informe | `informe_final_grupo14.pdf` |
