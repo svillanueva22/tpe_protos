@@ -45,7 +45,7 @@ make clean      # borra build/ y los binarios
 
 Los objetos van a `build/` (y a `build/debug/` con `make debug`).
 
-Flags: `-std=c11 -Wall -Wextra -pedantic -g -D_POSIX_C_SOURCE=200112L -pthread`.
+Flags: `-std=c11 -Wall -Wextra -pedantic -O2 -D_POSIX_C_SOURCE=200112L -pthread`.
 `_POSIX_C_SOURCE` hace falta porque `-std=c11` oculta `getaddrinfo`, `sigaction`, etc.
 
 ### Binarios
@@ -120,7 +120,7 @@ Ejemplos (con el servidor corriendo con el administrador por defecto):
 ```
 
 El protocolo está documentado en
-`docs/rfc-monitoreo.txt`. Claves de `config`: `connect_timeout`, `idle_timeout`,
+`rfc-monitoreo.txt`. Claves de `config`: `connect_timeout`, `idle_timeout`,
 `max_connections`, `log_level`.
 
 ## Access log

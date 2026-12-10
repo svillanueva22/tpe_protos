@@ -9,3 +9,4 @@ mgmt-client-debug
 *.dSYM/
 .vscode/
 .idea/
+__pycache__/
